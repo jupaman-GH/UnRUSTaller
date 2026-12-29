@@ -1,0 +1,1030 @@
+use std::ffi::{OsStr, OsString};
+use std::os::windows::ffi::{OsStrExt, OsStringExt};
+use std::os::windows::process::CommandExt;
+use std::path::Path;
+use std::process::Command;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
+
+use serde::Serialize;
+use tauri::{AppHandle, Manager};
+use winapi::shared::minwindef::DWORD;
+use winapi::shared::ntdef::HANDLE;
+use winapi::um::errhandlingapi::GetLastError;
+use winapi::um::handleapi::CloseHandle;
+use winapi::um::processthreadsapi::{
+    GetCurrentProcess, GetExitCodeProcess, OpenProcessToken, TerminateProcess,
+};
+use winapi::um::securitybaseapi::GetTokenInformation;
+use winapi::um::shellapi::{
+    CommandLineToArgvW, ShellExecuteExW, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW,
+};
+use winapi::um::synchapi::WaitForSingleObject;
+use winapi::um::tlhelp32::{
+    CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
+};
+use winapi::um::winbase::LocalFree;
+use winapi::um::winnt::{TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY};
+
+use crate::disk;
+use crate::history::{self, HistoryEntry};
+use crate::model::AppEntry;
+use crate::state::AppState;
+
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+const ERROR_CANCELLED: u32 = 1223;
+const ERROR_ELEVATION_REQUIRED: i32 = 740;
+/// Limite de espera del desinstalador: 15 minutos.
+const MAX_WAIT: Duration = Duration::from_secs(15 * 60);
+
+static JOB_SEQ: AtomicU64 = AtomicU64::new(1);
+
+/// Estado visible de un trabajo de desinstalacion.
+#[derive(Debug, Clone, Serialize)]
+pub struct UninstallJob {
+    pub id: String,
+    pub app_id: String,
+    pub app_name: String,
+    /// Linea de comando que se ejecuta (solo para mostrar).
+    pub command: String,
+    pub silent: bool,
+    /// Se pidio elevacion (aviso UAC).
+    pub elevated: bool,
+    /// "running" | "success" | "failed" | "cancelled"
+    pub status: String,
+    pub exit_code: Option<i32>,
+    pub message: String,
+    pub started_unix_ms: u64,
+    pub elapsed_ms: f64,
+    /// Se pidio crear un punto de restauracion antes de desinstalar.
+    pub restore_point: bool,
+    /// Resultado del punto de restauracion (creado o motivo del fallo).
+    pub restore_note: Option<String>,
+    /// Carpetas y accesos directos que quedaron tras desinstalar.
+    pub leftovers: Vec<disk::Leftover>,
+}
+
+/// Plan que se muestra antes de confirmar.
+#[derive(Debug, Clone, Serialize)]
+pub struct UninstallPlan {
+    pub app_id: String,
+    pub app_name: String,
+    pub silent_available: bool,
+    pub requires_elevation: bool,
+    /// La entrada es la propia aplicacion (UninRustable).
+    pub self_uninstall: bool,
+    pub command: String,
+    pub silent_command: Option<String>,
+}
+
+struct CommandSpec {
+    exe: OsString,
+    args: Vec<OsString>,
+    display: String,
+}
+
+enum RunResult {
+    Exit(i32),
+    Cancelled,
+    Failed(String),
+}
+
+/// Indica si el proceso actual ya corre con permisos de administrador.
+pub fn is_elevated() -> bool {
+    unsafe {
+        let mut token: HANDLE = std::ptr::null_mut();
+        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) == 0 {
+            return false;
+        }
+        let mut elevation: TOKEN_ELEVATION = std::mem::zeroed();
+        let mut size: DWORD = 0;
+        let ok = GetTokenInformation(
+            token,
+            TokenElevation,
+            &mut elevation as *mut _ as *mut _,
+            std::mem::size_of::<TOKEN_ELEVATION>() as DWORD,
+            &mut size,
+        );
+        CloseHandle(token);
+        ok != 0 && elevation.TokenIsElevated != 0
+    }
+}
+
+fn is_msi(entry: &AppEntry) -> bool {
+    entry.windows_installer
+        || entry.kind == "msi"
+        || entry
+            .uninstall_string
+            .as_deref()
+            .map(|s| s.to_lowercase().contains("msiexec"))
+            .unwrap_or(false)
+}
+
+fn find_guid(s: &str) -> Option<String> {
+    let start = s.find('{')?;
+    let end = s[start..].find('}')? + start;
+    let g = &s[start..=end];
+    if g.len() == 38 {
+        Some(g.to_string())
+    } else {
+        None
+    }
+}
+
+fn product_code(entry: &AppEntry) -> Option<String> {
+    entry
+        .uninstall_string
+        .as_deref()
+        .and_then(find_guid)
+        .or_else(|| {
+            let sub = entry.id.rsplit('\\').next().unwrap_or("");
+            find_guid(sub)
+        })
+}
+
+/// La app admite desinstalacion sin interfaz si declara QuietUninstallString
+/// o si es MSI y se conoce su codigo de producto.
+pub fn supports_silent(entry: &AppEntry) -> bool {
+    if entry
+        .quiet_uninstall_string
+        .as_deref()
+        .map(|s| !s.trim().is_empty())
+        .unwrap_or(false)
+    {
+        return true;
+    }
+    is_msi(entry) && product_code(entry).is_some()
+}
+
+/// Necesita elevacion cuando la app es de todos los usuarios (HKLM) y el
+/// proceso actual no es administrador.
+pub fn requires_elevation(entry: &AppEntry) -> bool {
+    entry.hive == "HKLM" && !is_elevated()
+}
+
+fn wide(s: &OsStr) -> Vec<u16> {
+    s.encode_wide().chain(std::iter::once(0)).collect()
+}
+
+fn split_command(raw: &str) -> Option<(OsString, Vec<OsString>)> {
+    let line: Vec<u16> = raw.encode_utf16().chain(std::iter::once(0)).collect();
+    unsafe {
+        let mut argc = 0i32;
+        let argv = CommandLineToArgvW(line.as_ptr(), &mut argc);
+        if argv.is_null() {
+            return None;
+        }
+        let mut parts = Vec::new();
+        for i in 0..argc {
+            let p = *argv.offset(i as isize);
+            let mut len = 0usize;
+            while *p.add(len) != 0 {
+                len += 1;
+            }
+            let slice = std::slice::from_raw_parts(p, len);
+            parts.push(OsString::from_wide(slice));
+        }
+        LocalFree(argv as *mut _);
+        if parts.is_empty() {
+            return None;
+        }
+        let exe = parts.remove(0);
+        Some((exe, parts))
+    }
+}
+
+fn quote_arg(a: &OsStr) -> String {
+    let s = a.to_string_lossy();
+    if s.is_empty() {
+        return "\"\"".to_string();
+    }
+    if s.contains(' ') || s.contains('\t') || s.contains('"') {
+        format!("\"{}\"", s.replace('"', "\\\""))
+    } else {
+        s.to_string()
+    }
+}
+
+fn render_display(exe: &OsStr, args: &[OsString]) -> String {
+    let mut out = quote_arg(exe);
+    for a in args {
+        out.push(' ');
+        out.push_str(&quote_arg(a));
+    }
+    out
+}
+
+fn from_raw(raw: &str) -> Result<CommandSpec, String> {
+    let trimmed = raw.trim();
+    if !trimmed.starts_with('"') && Path::new(trimmed).is_file() && !trimmed.contains(" /") {
+        return Ok(CommandSpec {
+            exe: OsString::from(trimmed),
+            args: Vec::new(),
+            display: trimmed.to_string(),
+        });
+    }
+    let (exe, args) = split_command(trimmed)
+        .ok_or_else(|| "No se pudo interpretar el comando de desinstalación.".to_string())?;
+    let display = render_display(&exe, &args);
+    Ok(CommandSpec { exe, args, display })
+}
+
+/// Arma el comando concreto para el modo pedido (normal o silencioso).
+fn build_command(entry: &AppEntry, silent: bool) -> Result<CommandSpec, String> {
+    if entry.no_remove {
+        return Err("Esta aplicación está protegida por el sistema y no se puede desinstalar.".into());
+    }
+
+    if silent {
+        if let Some(q) = entry
+            .quiet_uninstall_string
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+        {
+            let spec = from_raw(q)?;
+            return Ok(spec);
+        }
+        if is_msi(entry) {
+            let code = product_code(entry)
+                .ok_or_else(|| "No se encontró el código del producto MSI.".to_string())?;
+            let args = vec![
+                OsString::from("/x"),
+                OsString::from(code),
+                OsString::from("/qn"),
+                OsString::from("/norestart"),
+            ];
+            let exe = OsString::from("msiexec.exe");
+            let display = render_display(&exe, &args);
+            return Ok(CommandSpec { exe, args, display });
+        }
+        return Err("Esta aplicación no declara una desinstalación silenciosa.".into());
+    }
+
+    let raw = entry
+        .uninstall_string
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+        .ok_or_else(|| "La aplicación no tiene comando de desinstalación.".to_string())?;
+    let mut spec = from_raw(raw)?;
+
+    if is_msi(entry) {
+        if let Some(code) = product_code(entry) {
+            // MsiExec /I o /package abren modificar/reparar: se normaliza a /x.
+            let args = vec![OsString::from("/x"), OsString::from(code)];
+            let exe = OsString::from("msiexec.exe");
+            let display = render_display(&exe, &args);
+            spec = CommandSpec { exe, args, display };
+        }
+    }
+    Ok(spec)
+}
+
+/// Indica si la entrada corresponde a esta misma aplicacion (UninRustable).
+/// Compara la carpeta del ejecutable en uso con la carpeta de instalacion
+/// declarada y con la carpeta del desinstalador.
+pub fn is_self(entry: &AppEntry) -> bool {
+    let Some(cur) = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|d| std::fs::canonicalize(d).unwrap_or_else(|_| d.to_path_buf())))
+    else {
+        return false;
+    };
+    if let Some(loc) = entry.install_location.as_deref() {
+        let loc = loc.trim().trim_matches('"');
+        if !loc.is_empty() {
+            let dir = Path::new(loc);
+            if std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf()) == cur {
+                return true;
+            }
+        }
+    }
+    if let Some(raw) = entry.uninstall_string.as_deref() {
+        if let Ok(spec) = from_raw(raw) {
+            if !spec.exe.to_string_lossy().to_lowercase().contains("msiexec") {
+                let exe = Path::new(&spec.exe);
+                if let Some(dir) = exe.parent().filter(|d| !d.as_os_str().is_empty()) {
+                    if std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf()) == cur {
+                        return true;
+                    }
+                }
+            }
+        }
+    }
+    false
+}
+
+pub fn plan(entry: &AppEntry) -> Result<UninstallPlan, String> {
+    let normal = build_command(entry, false)?;
+    let silent_available = supports_silent(entry);
+    let silent_command = if silent_available {
+        build_command(entry, true).ok().map(|s| s.display)
+    } else {
+        None
+    };
+    Ok(UninstallPlan {
+        app_id: entry.id.clone(),
+        app_name: entry.name.clone(),
+        silent_available,
+        requires_elevation: requires_elevation(entry),
+        self_uninstall: is_self(entry),
+        command: normal.display,
+        silent_command,
+    })
+}
+
+struct Outcome {
+    status: &'static str,
+    exit_code: Option<i32>,
+    message: String,
+}
+
+fn outcome_from_exit(code: i32) -> Outcome {
+    match code {
+        0 => Outcome {
+            status: "success",
+            exit_code: Some(0),
+            message: "Desinstalación completada.".into(),
+        },
+        3010 => Outcome {
+            status: "success",
+            exit_code: Some(code),
+            message: "Desinstalación completada. Reinicia el equipo para terminar.".into(),
+        },
+        1641 => Outcome {
+            status: "success",
+            exit_code: Some(code),
+            message: "Desinstalación completada. El equipo se reiniciará.".into(),
+        },
+        1602 => Outcome {
+            status: "cancelled",
+            exit_code: Some(code),
+            message: "Cancelada por el usuario.".into(),
+        },
+        1603 => Outcome {
+            status: "failed",
+            exit_code: Some(code),
+            message: "El desinstalador informó un error fatal (1603).".into(),
+        },
+        1223 => Outcome {
+            status: "cancelled",
+            exit_code: Some(code),
+            message: "Cancelada: no se concedió el permiso de administrador.".into(),
+        },
+        other => Outcome {
+            status: "failed",
+            exit_code: Some(other),
+            message: format!("El desinstalador terminó con código {}.", other),
+        },
+    }
+}
+
+const UNINSTALL_SUBKEY: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall";
+
+/// Indica si la clave de desinstalacion de la app sigue existiendo en el registro.
+/// Sirve para confirmar que la app se quito de verdad.
+fn entry_key_exists(id: &str) -> bool {
+    let mut parts = id.splitn(3, '\\');
+    let (Some(hive), Some(view), Some(subkey)) = (parts.next(), parts.next(), parts.next()) else {
+        return false;
+    };
+    if subkey.is_empty() {
+        return false;
+    }
+    let root = match hive {
+        "HKLM" => winreg::enums::HKEY_LOCAL_MACHINE,
+        "HKCU" => winreg::enums::HKEY_CURRENT_USER,
+        _ => return false,
+    };
+    let view_flag = if view == "32" {
+        winreg::enums::KEY_WOW64_32KEY
+    } else {
+        winreg::enums::KEY_WOW64_64KEY
+    };
+    let Ok(base) = winreg::RegKey::predef(root)
+        .open_subkey_with_flags(UNINSTALL_SUBKEY, winreg::enums::KEY_READ | view_flag)
+    else {
+        return false;
+    };
+    base.open_subkey_with_flags(subkey, winreg::enums::KEY_READ | view_flag)
+        .is_ok()
+}
+
+/// Lista los nombres de ejecutable de los procesos abiertos, en minusculas.
+fn process_names() -> Vec<String> {
+    let mut names = Vec::new();
+    unsafe {
+        let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if snap.is_null() || snap == (-1isize as HANDLE) {
+            return names;
+        }
+        let mut pe: PROCESSENTRY32W = std::mem::zeroed();
+        pe.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as DWORD;
+        if Process32FirstW(snap, &mut pe) != 0 {
+            loop {
+                let len = pe
+                    .szExeFile
+                    .iter()
+                    .position(|&c| c == 0)
+                    .unwrap_or(pe.szExeFile.len());
+                let name = OsString::from_wide(&pe.szExeFile[..len])
+                    .to_string_lossy()
+                    .to_lowercase();
+                names.push(name);
+                if Process32NextW(snap, &mut pe) == 0 {
+                    break;
+                }
+            }
+        }
+        CloseHandle(snap);
+    }
+    names
+}
+
+/// Indica si el desinstalador sigue abierto. Algunos desinstaladores (NSIS,
+/// instaladores web) se copian a una carpeta temporal y relanzan otra copia,
+/// asi que tambien se buscan esos nombres tipicos.
+fn uninstaller_active(exe_name: &str) -> bool {
+    process_names().iter().any(|n| {
+        n == exe_name
+            || (n.starts_with("au_") && n.ends_with(".exe"))
+            || n.starts_with("unins")
+            || n.starts_with("~nsu")
+    })
+}
+
+fn working_dir(entry: &AppEntry) -> Option<OsString> {
+    let loc = entry.install_location.as_deref()?.trim().trim_matches('"');
+    if !loc.is_empty() && Path::new(loc).is_dir() {
+        Some(OsString::from(loc))
+    } else {
+        None
+    }
+}
+
+fn run_direct(entry: &AppEntry, spec: &CommandSpec) -> RunResult {
+    let mut cmd = Command::new(&spec.exe);
+    cmd.args(&spec.args);
+    cmd.creation_flags(CREATE_NO_WINDOW);
+    if let Some(dir) = working_dir(entry) {
+        cmd.current_dir(dir);
+    }
+    let mut child = match cmd.spawn() {
+        Ok(c) => c,
+        Err(e) => {
+            if e.raw_os_error() == Some(ERROR_ELEVATION_REQUIRED) {
+                return run_elevated(entry, spec);
+            }
+            return RunResult::Failed(format!("No se pudo iniciar el desinstalador: {}", e));
+        }
+    };
+
+    let started = Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return RunResult::Exit(status.code().unwrap_or(-1)),
+            Ok(None) => {
+                if started.elapsed() > MAX_WAIT {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return RunResult::Failed(
+                        "La desinstalación tardó demasiado y se canceló.".into(),
+                    );
+                }
+                // Si la clave de desinstalacion desaparece, la app ya se quito
+                // aunque el proceso lanzado siga vivo (p. ej. el cliente de
+                // Steam, que sigue abierto tras desinstalar un juego).
+                if !entry_key_exists(&entry.id) {
+                    let grace = Instant::now();
+                    while grace.elapsed() < Duration::from_secs(5) {
+                        if let Ok(Some(status)) = child.try_wait() {
+                            return RunResult::Exit(status.code().unwrap_or(0));
+                        }
+                        std::thread::sleep(Duration::from_millis(100));
+                    }
+                    return RunResult::Exit(0);
+                }
+                std::thread::sleep(Duration::from_millis(60));
+            }
+            Err(e) => {
+                return RunResult::Failed(format!("No se pudo esperar al desinstalador: {}", e));
+            }
+        }
+    }
+}
+
+fn run_elevated(entry: &AppEntry, spec: &CommandSpec) -> RunResult {
+    let dir = working_dir(entry);
+    run_elevated_raw(&spec.exe, &spec.args, dir.as_deref(), Some(&entry.id))
+}
+
+/// Ejecuta un programa con permisos de administrador (aviso UAC) y espera a que termine.
+/// Si watch_key tiene una clave de registro y esta desaparece, termina como exito
+/// aunque el proceso siga abierto (lanzadores que quedan corriendo como clientes).
+fn run_elevated_raw(
+    exe: &OsStr,
+    args: &[OsString],
+    dir: Option<&OsStr>,
+    watch_key: Option<&str>,
+) -> RunResult {
+    let verb = wide(OsStr::new("runas"));
+    let file = wide(exe);
+    let params_str = args
+        .iter()
+        .map(|a| quote_arg(a))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let params = wide(OsStr::new(&params_str));
+    let dir_w = dir.map(wide);
+
+    let mut info: SHELLEXECUTEINFOW = unsafe { std::mem::zeroed() };
+    info.cbSize = std::mem::size_of::<SHELLEXECUTEINFOW>() as DWORD;
+    info.fMask = SEE_MASK_NOCLOSEPROCESS;
+    info.lpVerb = verb.as_ptr();
+    info.lpFile = file.as_ptr();
+    info.lpParameters = if params_str.is_empty() {
+        std::ptr::null()
+    } else {
+        params.as_ptr()
+    };
+    info.lpDirectory = dir_w.as_ref().map(|d| d.as_ptr()).unwrap_or(std::ptr::null());
+    info.nShow = 1; // SW_SHOWNORMAL
+
+    let ok = unsafe { ShellExecuteExW(&mut info) };
+    if ok == 0 {
+        let err = unsafe { GetLastError() };
+        if err == ERROR_CANCELLED {
+            return RunResult::Cancelled;
+        }
+        return RunResult::Failed(format!(
+            "Windows no pudo iniciar el proceso elevado (error {}).",
+            err
+        ));
+    }
+    if info.hProcess.is_null() {
+        // El proceso terminó antes de que se pudiera tomar su handle.
+        return RunResult::Exit(0);
+    }
+
+    let result = wait_elevated(info.hProcess, watch_key);
+    unsafe {
+        CloseHandle(info.hProcess);
+    }
+    result
+}
+
+/// Espera al proceso elevado. Comprueba la clave de registro cada 200 ms.
+fn wait_elevated(handle: HANDLE, watch_key: Option<&str>) -> RunResult {
+    let started = Instant::now();
+    loop {
+        let waited = unsafe { WaitForSingleObject(handle, 200) };
+        if waited == 0 {
+            let mut code: DWORD = 0;
+            let got = unsafe { GetExitCodeProcess(handle, &mut code) };
+            return if got != 0 {
+                RunResult::Exit(code as i32)
+            } else {
+                RunResult::Failed("No se pudo leer el resultado del desinstalador.".into())
+            };
+        }
+        if started.elapsed() > MAX_WAIT {
+            unsafe {
+                TerminateProcess(handle, 1);
+            }
+            return RunResult::Failed("La desinstalación tardó demasiado y se canceló.".into());
+        }
+        if let Some(id) = watch_key {
+            if !entry_key_exists(id) {
+                let grace = Instant::now();
+                while grace.elapsed() < Duration::from_secs(5) {
+                    if unsafe { WaitForSingleObject(handle, 200) } == 0 {
+                        break;
+                    }
+                }
+                return RunResult::Exit(0);
+            }
+        }
+    }
+}
+
+fn run_command(entry: &AppEntry, spec: &CommandSpec, elevated: bool) -> Outcome {
+    let raw = if elevated {
+        match run_elevated(entry, spec) {
+            RunResult::Exit(code) => outcome_from_exit(code),
+            RunResult::Cancelled => Outcome {
+                status: "cancelled",
+                exit_code: None,
+                message: "Cancelada: no se concedió el permiso de administrador.".into(),
+            },
+            RunResult::Failed(msg) => Outcome {
+                status: "failed",
+                exit_code: None,
+                message: msg,
+            },
+        }
+    } else {
+        match run_direct(entry, spec) {
+            RunResult::Exit(code) => outcome_from_exit(code),
+            RunResult::Cancelled => Outcome {
+                status: "cancelled",
+                exit_code: None,
+                message: "Cancelada por el usuario.".into(),
+            },
+            RunResult::Failed(msg) => Outcome {
+                status: "failed",
+                exit_code: None,
+                message: msg,
+            },
+        }
+    };
+    raw
+}
+
+/// Crea el trabajo, lo registra en el estado y lanza el desinstalador en un hilo.
+fn set_job_message(app: &AppHandle, job_id: &str, message: &str) {
+    let state = app.state::<AppState>();
+    let mut jobs = state.jobs.lock().unwrap();
+    if let Some(j) = jobs.get_mut(job_id) {
+        j.message = message.to_string();
+    }
+}
+
+/// Crea un punto de restauracion del sistema con PowerShell, con permisos de administrador.
+fn create_restore_point(name: &str) -> Result<(), String> {
+    let clean: String = name
+        .chars()
+        .filter(|c| !c.is_control() && *c != '\'' && *c != '"')
+        .take(120)
+        .collect();
+    let script = format!(
+        "Checkpoint-Computer -Description 'UninRustable: {}' -RestorePointType 'MODIFY_SETTINGS'",
+        clean
+    );
+    let exe = OsString::from("powershell.exe");
+    let args: Vec<OsString> = vec![
+        OsString::from("-NoProfile"),
+        OsString::from("-NonInteractive"),
+        OsString::from("-ExecutionPolicy"),
+        OsString::from("Bypass"),
+        OsString::from("-WindowStyle"),
+        OsString::from("Hidden"),
+        OsString::from("-Command"),
+        OsString::from(script),
+    ];
+    match run_elevated_raw(&exe, &args, None, None) {
+        RunResult::Exit(0) => Ok(()),
+        RunResult::Cancelled => Err("No se concedió el permiso para crear el punto de restauración.".into()),
+        RunResult::Exit(_) => Err(
+            "No se pudo crear el punto de restauración. Puede que la protección del sistema esté desactivada o que ya se haya creado uno hoy."
+                .into(),
+        ),
+        RunResult::Failed(msg) => Err(msg),
+    }
+}
+
+fn spawn_job(
+    app: AppHandle,
+    state: &AppState,
+    entry: AppEntry,
+    silent: bool,
+    spec: CommandSpec,
+    elevated: bool,
+    restore_point: bool,
+) -> UninstallJob {
+    let started = crate::cache::now_unix_ms();
+    let id = format!("job-{}-{}", started, JOB_SEQ.fetch_add(1, Ordering::Relaxed));
+    let job = UninstallJob {
+        id: id.clone(),
+        app_id: entry.id.clone(),
+        app_name: entry.name.clone(),
+        command: spec.display.clone(),
+        silent,
+        elevated,
+        status: "running".into(),
+        exit_code: None,
+        message: if elevated {
+            "Esperando permiso de administrador (UAC)…".into()
+        } else if silent {
+            "Desinstalando en silencio…".into()
+        } else {
+            "Iniciando el desinstalador…".into()
+        },
+        started_unix_ms: started,
+        elapsed_ms: 0.0,
+        restore_point,
+        restore_note: None,
+        leftovers: Vec::new(),
+    };
+    {
+        let mut jobs = state.jobs.lock().unwrap();
+        jobs.insert(id.clone(), job.clone());
+    }
+
+    let job_id = id.clone();
+    std::thread::spawn(move || {
+        let started_instant = Instant::now();
+
+        // Punto de restauracion opcional. Si falla, se sigue con la desinstalacion.
+        let mut restore_note: Option<String> = None;
+        if restore_point {
+            set_job_message(&app, &job_id, "Creando punto de restauración…");
+            match create_restore_point(&entry.name) {
+                Ok(()) => restore_note = Some("Punto de restauración creado.".to_string()),
+                Err(e) => restore_note = Some(e),
+            }
+            let next = if elevated {
+                "Esperando permiso de administrador (UAC)…"
+            } else if silent {
+                "Desinstalando en silencio…"
+            } else {
+                "Iniciando el desinstalador…"
+            };
+            set_job_message(&app, &job_id, next);
+        }
+
+        let exe_name = Path::new(&spec.exe)
+            .file_name()
+            .map(|n| n.to_string_lossy().to_lowercase());
+        let is_msi_cmd = spec.exe.to_string_lossy().to_lowercase().contains("msiexec");
+
+        let mut outcome = run_command(&entry, &spec, elevated);
+
+        // Si el desinstalador devolvio error pero la clave ya no existe, la app
+        // si se quito: cuenta como exito.
+        if outcome.status == "failed" && !entry_key_exists(&entry.id) {
+            outcome = Outcome {
+                status: "success",
+                exit_code: outcome.exit_code,
+                message: "Desinstalación completada.".into(),
+            };
+        }
+
+        // Algunos desinstaladores abren su propia ventana (o relanzan una copia
+        // elevada) y el proceso lanzado termina antes de tiempo. Mientras el
+        // desinstalador siga abierto se espera; cuando la clave desaparece, exito.
+        // Si no hay desinstalador abierto y la clave sigue, es incompleta.
+        if outcome.status == "success" && entry_key_exists(&entry.id) {
+            set_job_message(&app, &job_id, "Esperando a que termine el desinstalador…");
+            let mut gone = false;
+            let mut idle_ms: u64 = 0;
+            loop {
+                if !entry_key_exists(&entry.id) {
+                    gone = true;
+                    break;
+                }
+                if started_instant.elapsed() > MAX_WAIT {
+                    break;
+                }
+                let active = !is_msi_cmd
+                    && exe_name
+                        .as_deref()
+                        .map(uninstaller_active)
+                        .unwrap_or(false);
+                if active {
+                    idle_ms = 0;
+                } else {
+                    idle_ms += 250;
+                    if idle_ms >= 6000 {
+                        break;
+                    }
+                }
+                std::thread::sleep(Duration::from_millis(250));
+            }
+            if !gone {
+                outcome = Outcome {
+                    status: "incomplete",
+                    exit_code: outcome.exit_code,
+                    message: format!(
+                        "El desinstalador terminó, pero {} sigue instalada. Si cancelaste su ventana, no se hizo ningún cambio.",
+                        entry.name
+                    ),
+                };
+            }
+        } else if outcome.status == "failed" && entry_key_exists(&entry.id) {
+            outcome.message.push_str(" La aplicación sigue instalada.");
+        }
+
+        // Restos que quedaron tras una desinstalacion correcta.
+        let leftovers = if outcome.status == "success" {
+            disk::find_leftovers(&entry.name, entry.install_location.as_deref())
+        } else {
+            Vec::new()
+        };
+        if let Some(note) = restore_note.as_deref() {
+            if !note.starts_with("Punto de restauración creado") {
+                outcome.message = format!("{} {}", note, outcome.message);
+            }
+        }
+
+        let elapsed_ms = started_instant.elapsed().as_secs_f64() * 1000.0;
+        let finished_ms = crate::cache::now_unix_ms();
+        let leftovers_bytes: u64 = leftovers.iter().map(|l| l.bytes).sum();
+        let _ = history::add(HistoryEntry {
+            id: job_id.clone(),
+            app_id: entry.id.clone(),
+            app_name: entry.name.clone(),
+            publisher: entry.publisher.clone(),
+            status: outcome.status.to_string(),
+            message: outcome.message.clone(),
+            exit_code: outcome.exit_code,
+            silent,
+            elevated,
+            restore_point,
+            restore_note: restore_note.clone(),
+            leftovers_bytes,
+            started_unix_ms: started,
+            finished_unix_ms: finished_ms,
+            elapsed_ms,
+        });
+
+        let state = app.state::<AppState>();
+        let mut jobs = state.jobs.lock().unwrap();
+        if let Some(j) = jobs.get_mut(&job_id) {
+            j.status = outcome.status.to_string();
+            j.exit_code = outcome.exit_code;
+            j.message = outcome.message;
+            j.elapsed_ms = elapsed_ms;
+            j.restore_note = restore_note;
+            j.leftovers = leftovers;
+        }
+    });
+
+    job
+}
+
+/// Desinstala la propia aplicacion. No se puede ejecutar el desinstalador
+/// mientras UninRustable sigue abierta (su .exe esta en uso y el propio
+/// desinstalador pediria cerrarla o mataria el proceso a mitad del trabajo).
+/// Solucion: un proceso auxiliar oculto espera a que esta app termine y
+/// entonces abre el desinstalador normal (con interfaz y, si hace falta, UAC).
+pub fn spawn_self_uninstall(app: &AppHandle, entry: &AppEntry) -> Result<(), String> {
+    let spec = build_command(entry, false)?;
+    let elevated = requires_elevation(entry);
+    let pid = std::process::id();
+    let cur_dir = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|d| d.to_path_buf()));
+    let quote = |s: &str| format!("'{}'", s.replace('\'', "''"));
+
+    let mut script = format!(
+        "while (Get-Process -Id {} -ErrorAction SilentlyContinue) {{ Start-Sleep -Milliseconds 150 }}; ",
+        pid
+    );
+    script.push_str(&format!(
+        "Start-Process -FilePath {} -ErrorAction Stop",
+        quote(&spec.exe.to_string_lossy())
+    ));
+    if !spec.args.is_empty() {
+        let args = spec
+            .args
+            .iter()
+            .map(|a| quote(&a.to_string_lossy()))
+            .collect::<Vec<_>>()
+            .join(",");
+        script.push_str(&format!(" -ArgumentList {}", args));
+    }
+    if let Some(dir) = cur_dir.as_deref() {
+        script.push_str(&format!(
+            " -WorkingDirectory {}",
+            quote(&dir.to_string_lossy())
+        ));
+    }
+    if elevated {
+        script.push_str(" -Verb RunAs");
+    }
+
+    let mut cmd = Command::new("powershell.exe");
+    cmd.args([
+        "-NoProfile",
+        "-NonInteractive",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-WindowStyle",
+        "Hidden",
+        "-Command",
+        &script,
+    ]);
+    cmd.creation_flags(CREATE_NO_WINDOW);
+    cmd.spawn()
+        .map_err(|e| format!("No se pudo preparar la desinstalación: {}", e))?;
+
+    let handle = app.clone();
+    std::thread::spawn(move || {
+        // Da tiempo a que el proceso auxiliar arranque antes de cerrar la app.
+        std::thread::sleep(Duration::from_millis(700));
+        handle.exit(0);
+    });
+    Ok(())
+}
+
+/// Punto de entrada usado por los comandos de Tauri.
+pub fn start(
+    app: AppHandle,
+    state: &AppState,
+    entry: AppEntry,
+    silent: bool,
+    restore_point: bool,
+) -> Result<UninstallJob, String> {
+    if is_self(&entry) {
+        return Err("UninRustable no puede desinstalarse mientras sigue abierta. Usa el botón Desinstalar de su ficha.".into());
+    }
+    if silent && !supports_silent(&entry) {
+        return Err("Esta aplicación no declara desinstalación silenciosa.".into());
+    }
+    let spec = build_command(&entry, silent)?;
+    let elevated = requires_elevation(&entry);
+    Ok(spawn_job(app, state, entry, silent, spec, elevated, restore_point))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample(uninstall: &str, quiet: Option<&str>, msi: bool) -> AppEntry {
+        AppEntry {
+            id: "HKLM\\64\\{11111111-2222-3333-4444-555555555555}".into(),
+            name: "Ejemplo".into(),
+            version: Some("1.0".into()),
+            publisher: Some("Editor".into()),
+            install_location: None,
+            uninstall_string: Some(uninstall.into()),
+            quiet_uninstall_string: quiet.map(|s| s.to_string()),
+            install_date: None,
+            estimated_size_kb: None,
+            display_icon: None,
+            url: None,
+            kind: if msi { "msi".into() } else { "exe".into() },
+            registry_view: 64,
+            hive: "HKLM".into(),
+            windows_installer: msi,
+            no_remove: false,
+            removable: true,
+        }
+    }
+
+    #[test]
+    fn msi_silent_normalizes_to_x_and_qn() {
+        let e = sample("MsiExec.exe /I{11111111-2222-3333-4444-555555555555}", None, true);
+        assert!(supports_silent(&e));
+        let spec = build_command(&e, true).unwrap();
+        assert_eq!(spec.exe, OsString::from("msiexec.exe"));
+        let args: Vec<String> = spec.args.iter().map(|a| a.to_string_lossy().to_string()).collect();
+        assert_eq!(args, vec!["/x", "{11111111-2222-3333-4444-555555555555}", "/qn", "/norestart"]);
+        let normal = build_command(&e, false).unwrap();
+        assert_eq!(normal.display, "msiexec.exe /x {11111111-2222-3333-4444-555555555555}");
+    }
+
+    #[test]
+    fn quiet_string_has_priority() {
+        let e = sample(
+            "\"C:\\Program Files\\App\\uninst.exe\"",
+            Some("\"C:\\Program Files\\App\\uninst.exe\" /S"),
+            false,
+        );
+        assert!(supports_silent(&e));
+        let spec = build_command(&e, true).unwrap();
+        assert_eq!(spec.exe, OsString::from("C:\\Program Files\\App\\uninst.exe"));
+        assert_eq!(spec.args, vec![OsString::from("/S")]);
+        assert_eq!(spec.display, "\"C:\\Program Files\\App\\uninst.exe\" /S");
+    }
+
+    #[test]
+    fn missing_entry_key_is_not_found() {
+        assert!(!entry_key_exists("HKLM\\64\\{00000000-0000-0000-0000-000000000000}"));
+        assert!(!entry_key_exists(""));
+        assert!(!entry_key_exists("NOPE\\64\\algo"));
+    }
+
+    #[test]
+    fn unknown_process_is_not_an_uninstaller() {
+        assert!(!uninstaller_active("no-existe-xyz.exe"));
+        assert!(process_names().iter().any(|n| n.ends_with(".exe")));
+    }
+
+    #[test]
+    fn detects_self_by_install_dir() {
+        let mut e = sample("C:\\Program Files\\UninRustable\\uninstall.exe", None, false);
+        e.install_location = None;
+        assert!(!is_self(&e));
+        let dir = std::env::current_exe()
+            .unwrap()
+            .parent()
+            .unwrap()
+            .to_string_lossy()
+            .to_string();
+        e.install_location = Some(dir.clone());
+        assert!(is_self(&e));
+        e.install_location = None;
+        e.uninstall_string = Some(format!("\"{}\\\\uninstall.exe\"", dir));
+        assert!(is_self(&e));
+    }
+
+    #[test]
+    fn exe_without_quiet_is_not_silent() {
+        let e = sample("C:\\App\\uninst.exe /uninstall", None, false);
+        assert!(!supports_silent(&e));
+        assert!(build_command(&e, true).is_err());
+        let normal = build_command(&e, false).unwrap();
+        assert_eq!(normal.exe, OsString::from("C:\\App\\uninst.exe"));
+        assert_eq!(normal.args, vec![OsString::from("/uninstall")]);
+    }
+}

@@ -1,0 +1,76 @@
+# UninRustable
+
+Reemplazo gratuito y rápido de la sección «Desinstalar un programa» de Windows. Hecho en Rust con Tauri 2, con interfaz propia transparente y en 3D.
+
+## Características
+
+- Lista las aplicaciones instaladas al instante (caché en disco + lectura del registro).
+- Desinstalación normal o silenciosa, con elevación (UAC) cuando hace falta.
+- Punto de restauración opcional antes de desinstalar.
+- Verificación del resultado: espera al desinstalador, comprueba la clave de registro y avisa si quedó incompleta.
+- Detecta restos (carpetas y accesos directos) y los mueve a la papelera.
+- Cola de desinstalación: marca varias apps y desinstálalas una por una.
+- Historial de desinstalaciones.
+- Tamaño real en disco y fecha de último uso.
+- Búsqueda, filtros por tipo, editor, fecha y tamaño; orden por columnas.
+- Apariencia ajustable: tema claro/oscuro/sistema, acrílico, mica, difuso o sólido, color de acento y de fondo, intensidades.
+- Copiar datos de una app con clic derecho.
+- Actualización automática desde las versiones publicadas en GitHub.
+- Se desinstala a sí misma como cualquier otra app (botón Desinstalar en su ficha).
+
+## Descarga
+
+Instalador más reciente: [Releases](https://github.com/jupaman-GH/UninRUSTaller/releases/latest).
+
+Archivo: `UninRustable_<versión>_x64-setup.exe`.
+
+La instalación es por usuario (no pide administrador) y va a `%LOCALAPPDATA%\UninRustable`.
+
+## Actualizaciones
+
+La app consulta la última versión publicada en GitHub al abrirse. Si hay una nueva, aparece un botón «Actualizar a vX.Y.Z» en la barra de título. También se puede buscar a mano en Ajustes («Buscar actualización»).
+
+El botón descarga el instalador de la release, cierra la app y lo ejecuta.
+
+## Compilar
+
+Requisitos: Rust, Node.js y los requisitos de Tauri 2 para Windows (WebView2 y Visual Studio Build Tools).
+
+```bash
+npm install
+npx tauri build
+```
+
+Los instaladores quedan en:
+
+- `src-tauri/target/release/bundle/nsis/UninRustable_<versión>_x64-setup.exe`
+- `src-tauri/target/release/bundle/msi/UninRustable_<versión>_x64_en-US.msi`
+
+Pruebas del backend:
+
+```bash
+cd src-tauri
+cargo test --release --lib
+```
+
+## Publicar una versión nueva
+
+1. Cambia la versión en `src-tauri/Cargo.toml`, `src-tauri/tauri.conf.json`, `package.json` y `package-lock.json`.
+2. Compila con `npx tauri build`.
+3. Crea la release y sube el instalador NSIS:
+
+```bash
+gh release create v1.0.1 "src-tauri/target/release/bundle/nsis/UninRustable_1.0.1_x64-setup.exe" --title "UninRustable 1.0.1" --notes "Cambios de la versión"
+```
+
+La app detecta la release nueva y ofrece actualizar.
+
+## Estructura
+
+- `src/`: interfaz (HTML, CSS y JavaScript sin frameworks).
+- `src-tauri/src/`: backend en Rust (registro, desinstalación, cola, restos, historial, iconos, actualización).
+- `src-tauri/`: configuración de Tauri e instaladores.
+
+## Licencia
+
+Uso libre. Sin garantía.
