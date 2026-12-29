@@ -12,6 +12,7 @@ use winapi::shared::minwindef::DWORD;
 use winapi::shared::ntdef::HANDLE;
 use winapi::um::errhandlingapi::GetLastError;
 use winapi::um::handleapi::CloseHandle;
+use winapi::um::libloaderapi::{FreeLibrary, GetProcAddress, LoadLibraryW};
 use winapi::um::processthreadsapi::{
     GetCurrentProcess, GetExitCodeProcess, OpenProcessToken, TerminateProcess,
 };
@@ -686,36 +687,121 @@ fn set_job_message(app: &AppHandle, job_id: &str, message: &str) {
     }
 }
 
-/// Crea un punto de restauracion del sistema con PowerShell, con permisos de administrador.
+/// Argumento interno: el ejecutable se relanza a si mismo elevado para crear
+/// el punto de restauracion sin pasar por PowerShell.
+const RESTORE_POINT_ARG: &str = "--create-restore-point";
+
+#[repr(C)]
+struct RestorePointInfo {
+    dw_event_type: DWORD,
+    dw_restore_pt_type: DWORD,
+    ll_sequence_number: i64,
+    sz_description: [u16; 256],
+}
+
+#[repr(C)]
+struct StateMgrStatus {
+    n_status: DWORD,
+    ll_sequence_number: i64,
+}
+
+/// Crea un punto de restauracion llamando directamente a SrSetRestorePointW
+/// (srclient.dll), la funcion nativa de Windows que usa Checkpoint-Computer.
+/// Devuelve el codigo de estado de Windows (0 = creado).
+fn sr_set_restore_point(description: &str) -> u32 {
+    type SrSetRestorePointW =
+        unsafe extern "system" fn(*mut RestorePointInfo, *mut StateMgrStatus) -> i32;
+    const BEGIN_SYSTEM_CHANGE: DWORD = 100;
+    const MODIFY_SETTINGS: DWORD = 12;
+
+    let dll: Vec<u16> = OsStr::new("srclient.dll")
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    unsafe {
+        let module = LoadLibraryW(dll.as_ptr());
+        if module.is_null() {
+            return GetLastError();
+        }
+        let proc = GetProcAddress(module, b"SrSetRestorePointW\0".as_ptr() as *const i8);
+        if proc.is_null() {
+            let err = GetLastError();
+            FreeLibrary(module);
+            return err;
+        }
+        let f: SrSetRestorePointW = std::mem::transmute(proc);
+
+        let mut info = RestorePointInfo {
+            dw_event_type: BEGIN_SYSTEM_CHANGE,
+            dw_restore_pt_type: MODIFY_SETTINGS,
+            ll_sequence_number: 0,
+            sz_description: [0u16; 256],
+        };
+        let wide_desc: Vec<u16> = description.encode_utf16().take(255).collect();
+        info.sz_description[..wide_desc.len()].copy_from_slice(&wide_desc);
+        let mut status = StateMgrStatus {
+            n_status: 0,
+            ll_sequence_number: 0,
+        };
+
+        let ok = f(&mut info, &mut status);
+        FreeLibrary(module);
+        if ok != 0 && status.n_status == 0 {
+            0
+        } else if status.n_status != 0 {
+            status.n_status
+        } else {
+            GetLastError()
+        }
+    }
+}
+
+/// Modo auxiliar: si el proceso se inicio con --create-restore-point, crea el
+/// punto de restauracion y devuelve el codigo de salida para terminar el proceso.
+pub fn handle_restore_point_mode() -> Option<i32> {
+    let mut args = std::env::args().skip(1);
+    while let Some(a) = args.next() {
+        if a == RESTORE_POINT_ARG {
+            let name = args.next().unwrap_or_default();
+            let code = sr_set_restore_point(&name);
+            return Some(if code == 0 { 0 } else { 1 });
+        }
+    }
+    None
+}
+
+/// Crea un punto de restauracion del sistema con la API nativa de Windows,
+/// con permisos de administrador.
 fn create_restore_point(name: &str, cancel: &dyn Fn() -> bool) -> Result<(), String> {
     let clean: String = name
         .chars()
-        .filter(|c| !c.is_control() && *c != '\'' && *c != '"')
+        .filter(|c| !c.is_control())
         .take(120)
         .collect();
-    let script = format!(
-        "Checkpoint-Computer -Description 'UnRUSTaller: {}' -RestorePointType 'MODIFY_SETTINGS'",
-        clean
-    );
-    let exe = OsString::from("powershell.exe");
-    let args: Vec<OsString> = vec![
-        OsString::from("-NoProfile"),
-        OsString::from("-NonInteractive"),
-        OsString::from("-ExecutionPolicy"),
-        OsString::from("Bypass"),
-        OsString::from("-WindowStyle"),
-        OsString::from("Hidden"),
-        OsString::from("-Command"),
-        OsString::from(script),
-    ];
-    match run_elevated_raw(&exe, &args, None, None, cancel) {
-        RunResult::Exit(0) => Ok(()),
-        RunResult::Cancelled => Err("Cancelada la creación del punto de restauración.".into()),
-        RunResult::Exit(_) => Err(
-            "No se pudo crear el punto de restauración. Puede que la protección del sistema esté desactivada o que ya se haya creado uno hoy."
-                .into(),
-        ),
-        RunResult::Failed(msg) => Err(msg),
+    let desc = format!("UnRUSTaller: {}", clean.trim());
+
+    if cancel() {
+        return Err("Cancelada la creación del punto de restauración.".into());
+    }
+    let code = if is_elevated() {
+        sr_set_restore_point(&desc)
+    } else {
+        let exe = std::env::current_exe()
+            .map_err(|e| format!("No se pudo localizar el ejecutable: {}", e))?;
+        let args: Vec<OsString> = vec![OsString::from(RESTORE_POINT_ARG), OsString::from(&desc)];
+        match run_elevated_raw(exe.as_os_str(), &args, None, None, cancel) {
+            RunResult::Exit(0) => 0,
+            RunResult::Exit(c) => c as u32,
+            RunResult::Cancelled => {
+                return Err("Cancelada la creación del punto de restauración.".into())
+            }
+            RunResult::Failed(msg) => return Err(msg),
+        }
+    };
+    if code == 0 {
+        Ok(())
+    } else {
+        Err("No se pudo crear el punto de restauración. Puede que la protección del sistema esté desactivada, que ya se haya creado uno hoy o que falten permisos de administrador.".into())
     }
 }
 

@@ -33,6 +33,11 @@ unsafe fn set_rounded_corners(hwnd: *mut std::ffi::c_void) {
 }
 
 pub fn run() {
+    // Modo auxiliar elevado: crea el punto de restauracion y termina sin abrir la app.
+    if let Some(code) = uninstall::handle_restore_point_mode() {
+        std::process::exit(code);
+    }
+
     tauri::Builder::default()
         // Una sola instancia: al abrir la app de nuevo se enfoca la ventana existente.
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {

@@ -1,6 +1,6 @@
 [package]
 name = "unrustaller"
-version = "1.0.5"
+version = "1.0.6"
 description = "Gestor de desinstalacion rapido para Windows"
 edition = "2021"
 
@@ -26,7 +26,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 winreg = "0.56"
 window-vibrancy = "0.9"
-winapi = { version = "0.3", features = ["shellapi", "winuser", "wingdi", "winbase", "handleapi", "dwmapi", "synchapi", "processthreadsapi", "securitybaseapi", "winnt", "errhandlingapi", "tlhelp32"] }
+winapi = { version = "0.3", features = ["shellapi", "winuser", "wingdi", "winbase", "handleapi", "dwmapi", "synchapi", "processthreadsapi", "securitybaseapi", "winnt", "errhandlingapi", "tlhelp32", "libloaderapi"] }
 image = { version = "0.25", default-features = false, features = ["png"] }
 ureq = { version = "2", default-features = false, features = ["tls", "json"] }
 base64 = "0.22"
