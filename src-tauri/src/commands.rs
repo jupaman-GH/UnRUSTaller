@@ -120,6 +120,27 @@ pub fn window_env(state: State<'_, AppState>) -> WindowEnv {
     }
 }
 
+/// Aplica el fondo «difuso» con el material nativo de DWM (Windows 11 22H2+).
+/// La API antigua de desenfoque (SetWindowCompositionAttribute) parpadea al
+/// arrastrar la ventana en Windows 11.
+#[cfg(target_os = "windows")]
+fn apply_soft_backdrop(window: &tauri::WebviewWindow) -> bool {
+    const DWMWA_SYSTEMBACKDROP_TYPE: u32 = 38;
+    const DWMSBT_TRANSIENTWINDOW: i32 = 3;
+    let Ok(hwnd) = window.hwnd() else {
+        return false;
+    };
+    let res = unsafe {
+        winapi::um::dwmapi::DwmSetWindowAttribute(
+            hwnd.0 as winapi::shared::windef::HWND,
+            DWMWA_SYSTEMBACKDROP_TYPE,
+            &DWMSBT_TRANSIENTWINDOW as *const i32 as *const _,
+            std::mem::size_of::<i32>() as u32,
+        )
+    };
+    res == 0
+}
+
 /// Cambia el efecto de fondo de la ventana: acrilico, mica, difuso o solido.
 #[tauri::command]
 pub fn set_window_effect(
@@ -148,7 +169,10 @@ pub fn set_window_effect(
                 mica = window_vibrancy::apply_mica(&window, Some(dark.unwrap_or(true))).is_ok();
             }
             "blur" => {
-                acrylic = window_vibrancy::apply_blur(&window, None).is_ok();
+                // En Windows 11 el desenfoque antiguo parpadea al mover la ventana:
+                // se usa el material nativo de DWM; si no esta disponible, el anterior.
+                acrylic = apply_soft_backdrop(&window)
+                    || window_vibrancy::apply_blur(&window, None).is_ok();
             }
             _ => {}
         }

@@ -194,10 +194,17 @@ button {
   padding: 3px 8px;
   border-radius: 999px;
   cursor: pointer;
+  /* La marca de la barra de titulo no recibe clics; el boton si. */
+  pointer-events: auto;
   color: #fff;
   background: rgba(var(--accent-rgb, 92, 200, 255), 0.28);
   border: 1px solid rgba(var(--accent-rgb, 92, 200, 255), 0.55);
   transition: background 120ms ease, transform 120ms ease;
+}
+
+.tb-update:disabled {
+  cursor: default;
+  opacity: 0.7;
 }
 
 .tb-update:hover {
@@ -1962,7 +1969,9 @@ html[data-theme="light"] .badge.msi {
 }
 
 .tile-preview.pv-acrylic {
-  background: linear-gradient(135deg, rgba(var(--accent-rgb), 0.45), rgba(var(--indigo-rgb), 0.25)), var(--surface-2);
+  background:
+    linear-gradient(135deg, rgba(var(--accent-rgb), 0.5), rgba(var(--indigo-rgb), 0.3)),
+    repeating-linear-gradient(45deg, rgba(255, 255, 255, 0.35) 0 4px, rgba(255, 255, 255, 0) 4px 8px);
   backdrop-filter: blur(4px);
 }
 
@@ -1979,7 +1988,10 @@ html[data-theme="light"] .tile-preview.pv-solid {
 }
 
 .tile-preview.pv-blur {
-  background: radial-gradient(circle at 30% 30%, rgba(var(--accent-rgb), 0.45), transparent 60%), var(--surface-2);
+  background:
+    radial-gradient(circle at 30% 30%, rgba(255, 255, 255, 0.55), transparent 60%),
+    linear-gradient(135deg, rgba(var(--accent-rgb), 0.45), rgba(var(--indigo-rgb), 0.3)),
+    var(--surface-2);
   filter: blur(0.6px);
 }
 

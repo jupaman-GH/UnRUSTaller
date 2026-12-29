@@ -1,6 +1,6 @@
 [package]
 name = "unrustaller"
-version = "1.0.6"
+version = "1.0.7"
 description = "Gestor de desinstalacion rapido para Windows"
 edition = "2021"
 

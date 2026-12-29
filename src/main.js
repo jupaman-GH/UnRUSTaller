@@ -1649,8 +1649,12 @@ function applyAppearance() {
   // Intensidad del fondo segun el estilo
   const i = Math.max(0, Math.min(100, Number(a.intensity))) / 100;
   let alpha;
+  // Acrilico deja ver mas el escritorio (poco tinte); difuso es mas velado
+  // (mas tinte), asi se distinguen aunque compartan el mismo desenfoque nativo.
   if (a.material === "solid") alpha = 1;
   else if (a.material === "mica") alpha = 0.08 + i * 0.82;
+  else if (a.material === "acrylic") alpha = 0.02 + i * 0.42;
+  else if (a.material === "blur") alpha = 0.34 + i * 0.6;
   else alpha = 0.06 + i * 0.74;
   root.style.setProperty("--bg-a", alpha.toFixed(3));
 
@@ -1714,9 +1718,9 @@ function renderSettingsModal() {
     ["system", "Sistema"],
   ];
   const materials = [
-    ["acrylic", "Acrílico", "Desenfoque intenso", "pv-acrylic"],
+    ["acrylic", "Acrílico", "Desenfoque intenso, poco tinte", "pv-acrylic"],
     ["mica", "Mica", "Fondo del escritorio", "pv-mica"],
-    ["blur", "Difuso", "Desenfoque suave", "pv-blur"],
+    ["blur", "Difuso", "Desenfoque suave, más velado", "pv-blur"],
     ["solid", "Sólido", "Sin transparencia", "pv-solid"],
   ];
   modalRootEl.hidden = false;
@@ -1777,7 +1781,11 @@ async function checkForUpdate(manual) {
     state.update = info;
     if (tbUpdateEl) {
       tbUpdateEl.hidden = !info.has_update;
-      if (info.has_update) tbUpdateEl.textContent = `Actualizar a v${info.latest}`;
+      tbUpdateEl.disabled = false;
+      if (info.has_update) {
+        tbUpdateEl.textContent = `Actualizar a v${info.latest}`;
+        tbUpdateEl.title = `Descargar e instalar la versión v${info.latest}`;
+      }
     }
     if (manual) {
       if (info.has_update) renderUpdateModal();
@@ -1816,6 +1824,10 @@ async function startUpdate() {
   const btn = modalRootEl.querySelector("#update-install");
   const status = modalRootEl.querySelector("#update-status");
   if (btn) btn.disabled = true;
+  if (tbUpdateEl && state.update && state.update.has_update) {
+    tbUpdateEl.disabled = true;
+    tbUpdateEl.textContent = "Descargando…";
+  }
   if (status) {
     status.hidden = false;
     status.textContent = "Descargando la actualización… Al terminar, la app se cerrará y se instalará la versión nueva.";
@@ -1824,9 +1836,15 @@ async function startUpdate() {
     await tauriInvoke("install_update");
   } catch (e) {
     if (btn) btn.disabled = false;
+    if (tbUpdateEl && state.update && state.update.has_update) {
+      tbUpdateEl.disabled = false;
+      tbUpdateEl.textContent = `Actualizar a v${state.update.latest}`;
+    }
     if (status) {
       status.hidden = false;
       status.textContent = `No se pudo actualizar: ${String(e)}`;
+    } else {
+      showModalMessage("No se pudo actualizar", String(e));
     }
   }
 }
@@ -2056,7 +2074,13 @@ queueSelectedBtn.addEventListener("click", sendCheckedToQueue);
 btnSettings.addEventListener("click", renderSettingsModal);
 
 tbUpdateEl.addEventListener("click", () => {
-  if (state.update && state.update.has_update) renderUpdateModal();
+  if (!state.update || !state.update.has_update) return;
+  // Sin instalador publicado solo se puede ver la nota de la version.
+  if (!state.update.asset_url) {
+    renderUpdateModal();
+    return;
+  }
+  startUpdate();
 });
 
 document.addEventListener("contextmenu", (e) => {
