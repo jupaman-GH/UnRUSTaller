@@ -1,7 +1,5 @@
 use std::ffi::OsStr;
 use std::os::windows::ffi::OsStrExt;
-use std::os::windows::process::CommandExt;
-use std::process::Command;
 use std::time::Duration;
 
 use serde::Serialize;
@@ -10,7 +8,6 @@ use winapi::um::shellapi::ShellExecuteW;
 
 const REPO: &str = "jupaman-GH/UnRUSTaller";
 const RELEASES_URL: &str = "https://github.com/jupaman-GH/UnRUSTaller/releases";
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 /// Datos de la ultima version publicada en GitHub.
 #[derive(Debug, Clone, Serialize)]
@@ -96,6 +93,27 @@ pub fn check() -> Result<UpdateInfo, String> {
     })
 }
 
+/// Abre un archivo con los argumentos indicados usando ShellExecuteW.
+fn shell_open(file: &str, params: &str) -> Result<(), String> {
+    let verb: Vec<u16> = OsStr::new("open").encode_wide().chain(std::iter::once(0)).collect();
+    let file_w: Vec<u16> = OsStr::new(file).encode_wide().chain(std::iter::once(0)).collect();
+    let params_w: Vec<u16> = OsStr::new(params).encode_wide().chain(std::iter::once(0)).collect();
+    let r = unsafe {
+        ShellExecuteW(
+            std::ptr::null_mut(),
+            verb.as_ptr(),
+            file_w.as_ptr(),
+            params_w.as_ptr(),
+            std::ptr::null(),
+            1,
+        )
+    };
+    if r as isize <= 32 {
+        return Err("No se pudo iniciar la instalación.".into());
+    }
+    Ok(())
+}
+
 /// Abre la pagina de versiones del repositorio en el navegador.
 pub fn open_release_page() -> Result<(), String> {
     let verb: Vec<u16> = OsStr::new("open").encode_wide().chain(std::iter::once(0)).collect();
@@ -147,36 +165,18 @@ pub fn install(app: &AppHandle) -> Result<String, String> {
     std::io::copy(&mut reader, &mut file).map_err(|e| format!("La descarga se interrumpió: {}", e))?;
     drop(file);
 
-    // Un proceso auxiliar oculto espera a que esta app cierre y abre el instalador.
-    let pid = std::process::id();
-    let quote = |s: &str| format!("'{}'", s.replace('\'', "''"));
+    // Se lanza el instalador en modo actualizacion (/UPDATE): instala encima de
+    // la version actual sin desinstalarla, conserva accesos directos y datos, y
+    // no muestra el asistente (/P = modo pasivo, solo barra de progreso). /R
+    // vuelve a abrir la app al terminar. El propio instalador cierra la app si
+    // sigue abierta.
     let exe_path = path.to_string_lossy().to_string();
-    let launch = if exe_path.to_lowercase().ends_with(".msi") {
-        format!(
-            "Start-Process -FilePath 'msiexec.exe' -ArgumentList @('/i', {}, '/passive')",
-            quote(&exe_path)
-        )
+    if exe_path.to_lowercase().ends_with(".msi") {
+        let params = format!("/i \"{}\" /passive", exe_path);
+        shell_open("msiexec.exe", &params)?;
     } else {
-        format!("Start-Process -FilePath {}", quote(&exe_path))
-    };
-    let script = format!(
-        "while (Get-Process -Id {} -ErrorAction SilentlyContinue) {{ Start-Sleep -Milliseconds 150 }}; {}",
-        pid, launch
-    );
-    let mut cmd = Command::new("powershell.exe");
-    cmd.args([
-        "-NoProfile",
-        "-NonInteractive",
-        "-ExecutionPolicy",
-        "Bypass",
-        "-WindowStyle",
-        "Hidden",
-        "-Command",
-        &script,
-    ]);
-    cmd.creation_flags(CREATE_NO_WINDOW);
-    cmd.spawn()
-        .map_err(|e| format!("No se pudo iniciar la instalación: {}", e))?;
+        shell_open(&exe_path, "/P /UPDATE /R")?;
+    }
 
     let handle = app.clone();
     std::thread::spawn(move || {

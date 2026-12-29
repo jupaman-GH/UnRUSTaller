@@ -17,7 +17,8 @@ use winapi::um::processthreadsapi::{
 };
 use winapi::um::securitybaseapi::GetTokenInformation;
 use winapi::um::shellapi::{
-    CommandLineToArgvW, ShellExecuteExW, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW,
+    CommandLineToArgvW, ShellExecuteExW, ShellExecuteW, SEE_MASK_NOCLOSEPROCESS,
+    SHELLEXECUTEINFOW,
 };
 use winapi::um::synchapi::WaitForSingleObject;
 use winapi::um::tlhelp32::{
@@ -908,66 +909,42 @@ fn spawn_job(
     job
 }
 
-/// Desinstala la propia aplicacion. No se puede ejecutar el desinstalador
-/// mientras UnRUSTaller sigue abierta (su .exe esta en uso y el propio
-/// desinstalador pediria cerrarla o mataria el proceso a mitad del trabajo).
-/// Solucion: un proceso auxiliar oculto espera a que esta app termine y
-/// entonces abre el desinstalador normal (con interfaz y, si hace falta, UAC).
+/// Desinstala la propia aplicacion. Lanza el desinstalador normal (con interfaz
+/// y, si hace falta, UAC) y cierra la app enseguida; el desinstalador espera o
+/// cierra el proceso si aun esta abierto.
 pub fn spawn_self_uninstall(app: &AppHandle, entry: &AppEntry) -> Result<(), String> {
     let spec = build_command(entry, false)?;
     let elevated = requires_elevation(entry);
-    let pid = std::process::id();
-    let cur_dir = std::env::current_exe()
-        .ok()
-        .and_then(|p| p.parent().map(|d| d.to_path_buf()));
-    let quote = |s: &str| format!("'{}'", s.replace('\'', "''"));
-
-    let mut script = format!(
-        "while (Get-Process -Id {} -ErrorAction SilentlyContinue) {{ Start-Sleep -Milliseconds 150 }}; ",
-        pid
-    );
-    script.push_str(&format!(
-        "Start-Process -FilePath {} -ErrorAction Stop",
-        quote(&spec.exe.to_string_lossy())
-    ));
-    if !spec.args.is_empty() {
-        let args = spec
-            .args
-            .iter()
-            .map(|a| quote(&a.to_string_lossy()))
-            .collect::<Vec<_>>()
-            .join(",");
-        script.push_str(&format!(" -ArgumentList {}", args));
+    let verb = wide(OsStr::new(if elevated { "runas" } else { "open" }));
+    let file = wide(&spec.exe);
+    let params_str = spec
+        .args
+        .iter()
+        .map(|a| quote_arg(a))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let params = wide(OsStr::new(&params_str));
+    let r = unsafe {
+        ShellExecuteW(
+            std::ptr::null_mut(),
+            verb.as_ptr(),
+            file.as_ptr(),
+            if params_str.is_empty() {
+                std::ptr::null()
+            } else {
+                params.as_ptr()
+            },
+            std::ptr::null(),
+            1,
+        )
+    };
+    if r as isize <= 32 {
+        return Err("No se pudo iniciar el desinstalador.".into());
     }
-    if let Some(dir) = cur_dir.as_deref() {
-        script.push_str(&format!(
-            " -WorkingDirectory {}",
-            quote(&dir.to_string_lossy())
-        ));
-    }
-    if elevated {
-        script.push_str(" -Verb RunAs");
-    }
-
-    let mut cmd = Command::new("powershell.exe");
-    cmd.args([
-        "-NoProfile",
-        "-NonInteractive",
-        "-ExecutionPolicy",
-        "Bypass",
-        "-WindowStyle",
-        "Hidden",
-        "-Command",
-        &script,
-    ]);
-    cmd.creation_flags(CREATE_NO_WINDOW);
-    cmd.spawn()
-        .map_err(|e| format!("No se pudo preparar la desinstalación: {}", e))?;
 
     let handle = app.clone();
     std::thread::spawn(move || {
-        // Da tiempo a que el proceso auxiliar arranque antes de cerrar la app.
-        std::thread::sleep(Duration::from_millis(700));
+        std::thread::sleep(Duration::from_millis(300));
         handle.exit(0);
     });
     Ok(())

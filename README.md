@@ -62,7 +62,7 @@ cargo test --release --lib
 3. Create the release and upload the NSIS installer:
 
 ```bash
-gh release create v1.0.4 "src-tauri/target/release/bundle/nsis/UnRUSTaller_1.0.4_x64-setup.exe" --title "UnRUSTaller 1.0.4" --notes "Release notes"
+gh release create v1.0.5 "src-tauri/target/release/bundle/nsis/UnRUSTaller_1.0.5_x64-setup.exe" --title "UnRUSTaller 1.0.5" --notes "Release notes"
 ```
 
 The app detects the new release and offers the update.
