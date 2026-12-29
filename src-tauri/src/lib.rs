@@ -34,6 +34,14 @@ unsafe fn set_rounded_corners(hwnd: *mut std::ffi::c_void) {
 
 pub fn run() {
     tauri::Builder::default()
+        // Una sola instancia: al abrir la app de nuevo se enfoca la ventana existente.
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.unminimize();
+                let _ = window.show();
+                let _ = window.set_focus();
+            }
+        }))
         .manage(AppState::new())
         .setup(|app| {
             let window = app

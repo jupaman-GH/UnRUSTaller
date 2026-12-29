@@ -1,6 +1,6 @@
 [package]
 name = "unrustaller"
-version = "1.0.3"
+version = "1.0.4"
 description = "Gestor de desinstalacion rapido para Windows"
 edition = "2021"
 
@@ -21,6 +21,7 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 tauri = { version = "2", features = [] }
+tauri-plugin-single-instance = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 winreg = "0.56"
