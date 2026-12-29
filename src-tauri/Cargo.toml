@@ -1,15 +1,15 @@
 [package]
-name = "uninrustable"
-version = "1.0.0"
+name = "unrustaller"
+version = "1.0.1"
 description = "Gestor de desinstalacion rapido para Windows"
 edition = "2021"
 
 [lib]
-name = "uninrustable_lib"
+name = "unrustaller_lib"
 crate-type = ["rlib"]
 
 [[bin]]
-name = "uninrustable"
+name = "unrustaller"
 path = "src/main.rs"
 
 [[bin]]

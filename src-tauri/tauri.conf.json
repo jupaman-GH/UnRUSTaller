@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "UninRustable",
-  "version": "1.0.0",
-  "identifier": "com.uninrustable.app",
+  "productName": "UnRUSTaller",
+  "version": "1.0.1",
+  "identifier": "com.unrustaller.app",
   "build": {
     "frontendDist": "../src"
   },
@@ -11,7 +11,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "UninRustable",
+        "title": "UnRUSTaller",
         "width": 1260,
         "height": 820,
         "minWidth": 920,

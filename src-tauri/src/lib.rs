@@ -81,6 +81,7 @@ pub fn run() {
             commands::start_self_uninstall,
             commands::start_uninstall,
             commands::uninstall_status,
+            commands::cancel_uninstall,
             commands::read_sizes,
             commands::compute_sizes,
             commands::compute_last_used,
@@ -92,5 +93,5 @@ pub fn run() {
             commands::open_release_page
         ])
         .run(tauri::generate_context!())
-        .expect("error al iniciar UninRustable");
+        .expect("error al iniciar UnRUSTaller");
 }

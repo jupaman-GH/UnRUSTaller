@@ -194,7 +194,7 @@ pub fn start_self_uninstall(
         .cloned()
         .ok_or_else(|| "La aplicación ya no está en la lista.".to_string())?;
     if !uninstall::is_self(&entry) {
-        return Err("Esta aplicación no es UninRustable.".into());
+        return Err("Esta aplicación no es UnRUSTaller.".into());
     }
     uninstall::spawn_self_uninstall(&app, &entry)
 }
@@ -230,6 +230,21 @@ pub fn uninstall_status(job_id: String, state: State<'_, AppState>) -> Result<Un
         job.elapsed_ms = now.saturating_sub(job.started_unix_ms) as f64;
     }
     Ok(job.clone())
+}
+
+/// Pide cancelar un trabajo en curso. El hilo del trabajo termina el proceso
+/// del desinstalador y marca el trabajo como cancelado.
+#[tauri::command]
+pub fn cancel_uninstall(job_id: String, state: State<'_, AppState>) -> Result<(), String> {
+    let mut jobs = state.jobs.lock().unwrap();
+    let job = jobs
+        .get_mut(&job_id)
+        .ok_or_else(|| "Trabajo de desinstalación desconocido.".to_string())?;
+    if job.status == "running" {
+        state.cancels.lock().unwrap().insert(job_id);
+        job.message = "Cancelando…".into();
+    }
+    Ok(())
 }
 
 /* ---------------- tamano real en disco ---------------- */

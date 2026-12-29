@@ -1,13 +1,13 @@
 use std::time::Instant;
 
-use uninrustable_lib::{cache, registry};
+use unrustaller_lib::{cache, registry};
 
 fn ms(t: Instant) -> f64 {
     t.elapsed().as_secs_f64() * 1000.0
 }
 
 fn main() {
-    println!("== UninRustable: medicion de fase 1 ==");
+    println!("== UnRUSTaller: medicion de fase 1 ==");
     println!("Ruta de cache: {}", cache::cache_path().display());
 
     // 1. Escaneo del registro (se repite para ver la variacion).

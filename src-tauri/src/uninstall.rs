@@ -71,7 +71,7 @@ pub struct UninstallPlan {
     pub app_name: String,
     pub silent_available: bool,
     pub requires_elevation: bool,
-    /// La entrada es la propia aplicacion (UninRustable).
+    /// La entrada es la propia aplicacion (UnRUSTaller).
     pub self_uninstall: bool,
     pub command: String,
     pub silent_command: Option<String>,
@@ -279,7 +279,7 @@ fn build_command(entry: &AppEntry, silent: bool) -> Result<CommandSpec, String> 
     Ok(spec)
 }
 
-/// Indica si la entrada corresponde a esta misma aplicacion (UninRustable).
+/// Indica si la entrada corresponde a esta misma aplicacion (UnRUSTaller).
 /// Compara la carpeta del ejecutable en uso con la carpeta de instalacion
 /// declarada y con la carpeta del desinstalador.
 pub fn is_self(entry: &AppEntry) -> bool {
@@ -461,7 +461,10 @@ fn working_dir(entry: &AppEntry) -> Option<OsString> {
     }
 }
 
-fn run_direct(entry: &AppEntry, spec: &CommandSpec) -> RunResult {
+fn run_direct(entry: &AppEntry, spec: &CommandSpec, cancel: &dyn Fn() -> bool) -> RunResult {
+    if cancel() {
+        return RunResult::Cancelled;
+    }
     let mut cmd = Command::new(&spec.exe);
     cmd.args(&spec.args);
     cmd.creation_flags(CREATE_NO_WINDOW);
@@ -472,7 +475,7 @@ fn run_direct(entry: &AppEntry, spec: &CommandSpec) -> RunResult {
         Ok(c) => c,
         Err(e) => {
             if e.raw_os_error() == Some(ERROR_ELEVATION_REQUIRED) {
-                return run_elevated(entry, spec);
+                return run_elevated(entry, spec, cancel);
             }
             return RunResult::Failed(format!("No se pudo iniciar el desinstalador: {}", e));
         }
@@ -483,6 +486,11 @@ fn run_direct(entry: &AppEntry, spec: &CommandSpec) -> RunResult {
         match child.try_wait() {
             Ok(Some(status)) => return RunResult::Exit(status.code().unwrap_or(-1)),
             Ok(None) => {
+                if cancel() {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return RunResult::Cancelled;
+                }
                 if started.elapsed() > MAX_WAIT {
                     let _ = child.kill();
                     let _ = child.wait();
@@ -512,9 +520,18 @@ fn run_direct(entry: &AppEntry, spec: &CommandSpec) -> RunResult {
     }
 }
 
-fn run_elevated(entry: &AppEntry, spec: &CommandSpec) -> RunResult {
+fn run_elevated(entry: &AppEntry, spec: &CommandSpec, cancel: &dyn Fn() -> bool) -> RunResult {
+    if cancel() {
+        return RunResult::Cancelled;
+    }
     let dir = working_dir(entry);
-    run_elevated_raw(&spec.exe, &spec.args, dir.as_deref(), Some(&entry.id))
+    run_elevated_raw(
+        &spec.exe,
+        &spec.args,
+        dir.as_deref(),
+        Some(&entry.id),
+        cancel,
+    )
 }
 
 /// Ejecuta un programa con permisos de administrador (aviso UAC) y espera a que termine.
@@ -525,6 +542,7 @@ fn run_elevated_raw(
     args: &[OsString],
     dir: Option<&OsStr>,
     watch_key: Option<&str>,
+    cancel: &dyn Fn() -> bool,
 ) -> RunResult {
     let verb = wide(OsStr::new("runas"));
     let file = wide(exe);
@@ -565,7 +583,7 @@ fn run_elevated_raw(
         return RunResult::Exit(0);
     }
 
-    let result = wait_elevated(info.hProcess, watch_key);
+    let result = wait_elevated(info.hProcess, watch_key, cancel);
     unsafe {
         CloseHandle(info.hProcess);
     }
@@ -573,9 +591,15 @@ fn run_elevated_raw(
 }
 
 /// Espera al proceso elevado. Comprueba la clave de registro cada 200 ms.
-fn wait_elevated(handle: HANDLE, watch_key: Option<&str>) -> RunResult {
+fn wait_elevated(handle: HANDLE, watch_key: Option<&str>, cancel: &dyn Fn() -> bool) -> RunResult {
     let started = Instant::now();
     loop {
+        if cancel() {
+            unsafe {
+                TerminateProcess(handle, 1);
+            }
+            return RunResult::Cancelled;
+        }
         let waited = unsafe { WaitForSingleObject(handle, 200) };
         if waited == 0 {
             let mut code: DWORD = 0;
@@ -606,9 +630,14 @@ fn wait_elevated(handle: HANDLE, watch_key: Option<&str>) -> RunResult {
     }
 }
 
-fn run_command(entry: &AppEntry, spec: &CommandSpec, elevated: bool) -> Outcome {
+fn run_command(
+    entry: &AppEntry,
+    spec: &CommandSpec,
+    elevated: bool,
+    cancel: &dyn Fn() -> bool,
+) -> Outcome {
     let raw = if elevated {
-        match run_elevated(entry, spec) {
+        match run_elevated(entry, spec, cancel) {
             RunResult::Exit(code) => outcome_from_exit(code),
             RunResult::Cancelled => Outcome {
                 status: "cancelled",
@@ -622,7 +651,7 @@ fn run_command(entry: &AppEntry, spec: &CommandSpec, elevated: bool) -> Outcome 
             },
         }
     } else {
-        match run_direct(entry, spec) {
+        match run_direct(entry, spec, cancel) {
             RunResult::Exit(code) => outcome_from_exit(code),
             RunResult::Cancelled => Outcome {
                 status: "cancelled",
@@ -649,14 +678,14 @@ fn set_job_message(app: &AppHandle, job_id: &str, message: &str) {
 }
 
 /// Crea un punto de restauracion del sistema con PowerShell, con permisos de administrador.
-fn create_restore_point(name: &str) -> Result<(), String> {
+fn create_restore_point(name: &str, cancel: &dyn Fn() -> bool) -> Result<(), String> {
     let clean: String = name
         .chars()
         .filter(|c| !c.is_control() && *c != '\'' && *c != '"')
         .take(120)
         .collect();
     let script = format!(
-        "Checkpoint-Computer -Description 'UninRustable: {}' -RestorePointType 'MODIFY_SETTINGS'",
+        "Checkpoint-Computer -Description 'UnRUSTaller: {}' -RestorePointType 'MODIFY_SETTINGS'",
         clean
     );
     let exe = OsString::from("powershell.exe");
@@ -670,9 +699,9 @@ fn create_restore_point(name: &str) -> Result<(), String> {
         OsString::from("-Command"),
         OsString::from(script),
     ];
-    match run_elevated_raw(&exe, &args, None, None) {
+    match run_elevated_raw(&exe, &args, None, None, cancel) {
         RunResult::Exit(0) => Ok(()),
-        RunResult::Cancelled => Err("No se concedió el permiso para crear el punto de restauración.".into()),
+        RunResult::Cancelled => Err("Cancelada la creación del punto de restauración.".into()),
         RunResult::Exit(_) => Err(
             "No se pudo crear el punto de restauración. Puede que la protección del sistema esté desactivada o que ya se haya creado uno hoy."
                 .into(),
@@ -722,12 +751,19 @@ fn spawn_job(
     let job_id = id.clone();
     std::thread::spawn(move || {
         let started_instant = Instant::now();
+        let cancel = || {
+            app.state::<AppState>()
+                .cancels
+                .lock()
+                .unwrap()
+                .contains(&job_id)
+        };
 
         // Punto de restauracion opcional. Si falla, se sigue con la desinstalacion.
         let mut restore_note: Option<String> = None;
         if restore_point {
             set_job_message(&app, &job_id, "Creando punto de restauración…");
-            match create_restore_point(&entry.name) {
+            match create_restore_point(&entry.name, &cancel) {
                 Ok(()) => restore_note = Some("Punto de restauración creado.".to_string()),
                 Err(e) => restore_note = Some(e),
             }
@@ -746,7 +782,7 @@ fn spawn_job(
             .map(|n| n.to_string_lossy().to_lowercase());
         let is_msi_cmd = spec.exe.to_string_lossy().to_lowercase().contains("msiexec");
 
-        let mut outcome = run_command(&entry, &spec, elevated);
+        let mut outcome = run_command(&entry, &spec, elevated, &cancel);
 
         // Si el desinstalador devolvio error pero la clave ya no existe, la app
         // si se quito: cuenta como exito.
@@ -765,8 +801,13 @@ fn spawn_job(
         if outcome.status == "success" && entry_key_exists(&entry.id) {
             set_job_message(&app, &job_id, "Esperando a que termine el desinstalador…");
             let mut gone = false;
+            let mut was_cancelled = false;
             let mut idle_ms: u64 = 0;
             loop {
+                if cancel() {
+                    was_cancelled = true;
+                    break;
+                }
                 if !entry_key_exists(&entry.id) {
                     gone = true;
                     break;
@@ -789,7 +830,13 @@ fn spawn_job(
                 }
                 std::thread::sleep(Duration::from_millis(250));
             }
-            if !gone {
+            if was_cancelled {
+                outcome = Outcome {
+                    status: "cancelled",
+                    exit_code: None,
+                    message: "Cancelada por el usuario.".into(),
+                };
+            } else if !gone {
                 outcome = Outcome {
                     status: "incomplete",
                     exit_code: outcome.exit_code,
@@ -846,13 +893,15 @@ fn spawn_job(
             j.restore_note = restore_note;
             j.leftovers = leftovers;
         }
+        drop(jobs);
+        state.cancels.lock().unwrap().remove(&job_id);
     });
 
     job
 }
 
 /// Desinstala la propia aplicacion. No se puede ejecutar el desinstalador
-/// mientras UninRustable sigue abierta (su .exe esta en uso y el propio
+/// mientras UnRUSTaller sigue abierta (su .exe esta en uso y el propio
 /// desinstalador pediria cerrarla o mataria el proceso a mitad del trabajo).
 /// Solucion: un proceso auxiliar oculto espera a que esta app termine y
 /// entonces abre el desinstalador normal (con interfaz y, si hace falta, UAC).
@@ -925,7 +974,7 @@ pub fn start(
     restore_point: bool,
 ) -> Result<UninstallJob, String> {
     if is_self(&entry) {
-        return Err("UninRustable no puede desinstalarse mientras sigue abierta. Usa el botón Desinstalar de su ficha.".into());
+        return Err("UnRUSTaller no puede desinstalarse mientras sigue abierta. Usa el botón Desinstalar de su ficha.".into());
     }
     if silent && !supports_silent(&entry) {
         return Err("Esta aplicación no declara desinstalación silenciosa.".into());
@@ -1002,7 +1051,7 @@ mod tests {
 
     #[test]
     fn detects_self_by_install_dir() {
-        let mut e = sample("C:\\Program Files\\UninRustable\\uninstall.exe", None, false);
+        let mut e = sample("C:\\Program Files\\UnRUSTaller\\uninstall.exe", None, false);
         e.install_location = None;
         assert!(!is_self(&e));
         let dir = std::env::current_exe()

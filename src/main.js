@@ -64,6 +64,7 @@ const state = {
   filters: { publisher: "", date: "", size: "" },
   queue: [],
   queueRunning: false,
+  queueCancelRequested: false,
   queueRestore: true,
   queueMessage: null,
   history: null,
@@ -718,7 +719,7 @@ async function sendCheckedToQueue() {
   if (added) parts.push(`${added} app(s) enviadas a la cola.`);
   if (skipped) parts.push(`${skipped} ya estaban en la cola.`);
   if (failed) parts.push(`${failed} no se pudieron agregar.`);
-  if (selfSkipped) parts.push("UninRustable no se puede enviar a la cola: desinstálala desde su ficha.");
+  if (selfSkipped) parts.push("UnRUSTaller no se puede enviar a la cola: desinstálala desde su ficha.");
   state.queueMessage = parts.join(" ") || null;
   updateQueueBadge();
   renderQueueModal();
@@ -889,7 +890,7 @@ async function openUninstall(app) {
 }
 
 /* Desinstalacion de la propia app: no se puede ejecutar su desinstalador
-   mientras UninRustable sigue abierta. La app se cierra y un ayudante abre
+   mientras UnRUSTaller sigue abierta. La app se cierra y un ayudante abre
    el desinstalador cuando el proceso ya no existe. */
 function renderSelfConfirmModal(app, plan) {
   state.pending = { app, plan, self: true };
@@ -903,8 +904,8 @@ function renderSelfConfirmModal(app, plan) {
     `</div>` +
     `<button class="modal-x" data-modal-close type="button" aria-label="Cerrar">${X_SVG}</button>` +
     `</div>` +
-    `<p class="modal-sub modal-lead">UninRustable no puede quitarse mientras sigue abierta: su ejecutable está en uso.</p>` +
-    `<p class="modal-note"><span>Al confirmar, la ventana se cerrará y se abrirá el desinstalador oficial de UninRustable. Completa la desinstalación en esa ventana.</span></p>` +
+    `<p class="modal-sub modal-lead">UnRUSTaller no puede quitarse mientras sigue abierta: su ejecutable está en uso.</p>` +
+    `<p class="modal-note"><span>Al confirmar, la ventana se cerrará y se abrirá el desinstalador oficial de UnRUSTaller. Completa la desinstalación en esa ventana.</span></p>` +
     (plan.requires_elevation
       ? `<p class="modal-note">${SHIELD_SVG}<span>Se pedirá permiso de administrador.</span></p>`
       : "") +
@@ -927,7 +928,7 @@ async function startSelfUninstall() {
     modalRootEl.innerHTML =
       `<div class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">` +
       `<div class="modal-head"><div>` +
-      `<h2 class="modal-title" id="modal-title">Cerrando UninRustable</h2>` +
+      `<h2 class="modal-title" id="modal-title">Cerrando UnRUSTaller</h2>` +
       `<p class="modal-sub">La ventana se cierra y se abre el desinstalador. Termina la desinstalación en esa ventana.</p>` +
       `</div></div></div>`;
   } catch (err) {
@@ -1160,7 +1161,7 @@ async function addToQueue(app) {
   try {
     const plan = await tauriInvoke("uninstall_plan", { appId: app.id });
     if (plan.self_uninstall) {
-      state.queueMessage = "UninRustable no se puede agregar a la cola: desinstálala desde su ficha, con el botón Desinstalar.";
+      state.queueMessage = "UnRUSTaller no se puede agregar a la cola: desinstálala desde su ficha, con el botón Desinstalar.";
       updateQueueBadge();
       renderQueueModal();
       return;
@@ -1254,7 +1255,8 @@ function renderQueueModal() {
   const msgHtml = state.queueMessage ? `<p class="panel-item-msg">${esc(state.queueMessage)}</p>` : "";
 
   const actions = running
-    ? `<button class="btn" data-modal-close type="button">Ocultar</button>`
+    ? `<button class="btn" data-modal-close type="button">Ocultar</button>` +
+      `<button class="btn danger" type="button" data-action="queue-cancel"${state.queueCancelRequested ? " disabled" : ""}>${state.queueCancelRequested ? "Cancelando…" : "Cancelar"}</button>`
     : (done ? `<button class="btn" type="button" data-action="queue-clear-done">Quitar terminadas</button>` : "") +
       `<button class="btn" data-modal-close type="button">Cerrar</button>` +
       `<button class="btn primary" id="queue-start" type="button" ${pending ? "" : "disabled"}>Iniciar cola</button>`;
@@ -1305,11 +1307,28 @@ function renderQueueModal() {
   }
 }
 
+/** Cancela la desinstalacion en curso y detiene la cola. */
+async function cancelQueueRun() {
+  if (!state.queueRunning || state.queueCancelRequested) return;
+  state.queueCancelRequested = true;
+  state.queueMessage = "Cancelando la desinstalación en curso…";
+  if (isModalKind("queue")) renderQueueModal();
+  const item = state.queue.find((q) => q.status === "running" && q.job);
+  if (item && item.job && tauriInvoke) {
+    try {
+      await tauriInvoke("cancel_uninstall", { jobId: item.job.id });
+    } catch (e) {
+      /* el trabajo ya terminó */
+    }
+  }
+}
+
 async function processQueue() {
   if (state.queueRunning) return;
   const pending = state.queue.filter((q) => q.status === "pending");
   if (!pending.length) return;
   state.queueRunning = true;
+  state.queueCancelRequested = false;
   state.queueMessage = null;
   let anySuccess = false;
   let anyFinished = false;
@@ -1322,6 +1341,7 @@ async function processQueue() {
   if (isModalKind("queue")) renderQueueModal();
 
   for (const item of pending) {
+    if (state.queueCancelRequested) break;
     if (item.status !== "pending") continue;
     item.status = "running";
     item.message = item.restorePoint ? "Preparando…" : "Iniciando el desinstalador…";
@@ -1335,6 +1355,13 @@ async function processQueue() {
         restorePoint: item.restorePoint,
       });
       item.job = job;
+      if (state.queueCancelRequested) {
+        try {
+          await tauriInvoke("cancel_uninstall", { jobId: job.id });
+        } catch (e) {
+          /* el trabajo ya terminó */
+        }
+      }
       for (;;) {
         const j = await tauriInvoke("uninstall_status", { jobId: job.id });
         item.status = j.status;
@@ -1364,7 +1391,9 @@ async function processQueue() {
     if (isModalKind("queue")) renderQueueModal();
   }
 
+  const stopped = state.queueCancelRequested;
   state.queueRunning = false;
+  state.queueCancelRequested = false;
   updateQueueBadge();
   if (anyFinished) await runScan();
   for (const item of pending) {
@@ -1372,6 +1401,9 @@ async function processQueue() {
       item.status = "success";
       item.message = "Desinstalación completada.";
     }
+  }
+  if (stopped && state.queue.some((q) => q.status === "pending")) {
+    state.queueMessage = "Cola detenida. Las aplicaciones pendientes siguen en la cola.";
   }
   if (isModalKind("queue")) renderQueueModal();
 }
@@ -1504,7 +1536,7 @@ function renderDiskModal() {
 
 /* ---------------- apariencia ---------------- */
 
-const APPEARANCE_KEY = "uninrustable.appearance.v1";
+const APPEARANCE_KEY = "unrustaller.appearance.v1";
 const DEFAULT_APPEARANCE = { theme: "system", material: "acrylic", intensity: 60, panel: 34, accent: "#5cc8ff", bg: "auto" };
 const ACCENT_SWATCHES = ["#5cc8ff", "#8b93ff", "#3ddc97", "#fbbf6b", "#ff6b6b", "#e879f9", "#22d3ee", "#a3e635"];
 const BG_SWATCHES = ["#0d0f17", "#111827", "#1b1426", "#0f1f1c", "#241419", "#eef2f8", "#f8fafc", "#e9eef6"];
@@ -1939,7 +1971,7 @@ async function boot() {
     if (v && appVersionEl) {
       state.version = v;
       appVersionEl.textContent = `v${v}`;
-      appVersionEl.title = `UninRustable ${v}`;
+      appVersionEl.title = `UnRUSTaller ${v}`;
     }
   } catch (e) {}
 
@@ -2115,6 +2147,10 @@ modalRootEl.addEventListener("click", (e) => {
     const action = act.dataset.action;
     if (action === "clean-job-leftovers") {
       cleanJobLeftovers(act.dataset.job);
+      return;
+    }
+    if (action === "queue-cancel") {
+      cancelQueueRun();
       return;
     }
     if (action === "queue-remove") {

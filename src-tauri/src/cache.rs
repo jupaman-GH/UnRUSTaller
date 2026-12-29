@@ -7,12 +7,12 @@ use crate::model::{AppEntry, CacheFile};
 
 pub const SCHEMA: u32 = 1;
 
-/// Carpeta de datos de la app: %LOCALAPPDATA%\UninRustable.
+/// Carpeta de datos de la app: %LOCALAPPDATA%\UnRUSTaller.
 pub fn data_dir() -> PathBuf {
     let base = std::env::var_os("LOCALAPPDATA")
         .map(PathBuf::from)
         .unwrap_or_else(|| std::env::temp_dir());
-    base.join("UninRustable")
+    base.join("UnRUSTaller")
 }
 
 pub fn cache_path() -> PathBuf {

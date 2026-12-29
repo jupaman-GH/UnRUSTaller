@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::AtomicBool;
 use std::sync::Mutex;
 
@@ -12,6 +12,8 @@ pub struct AppState {
     pub entries: Mutex<HashMap<String, AppEntry>>,
     pub icons: Mutex<HashMap<String, Option<String>>>,
     pub jobs: Mutex<HashMap<String, UninstallJob>>,
+    /// Trabajos para los que se pidio cancelar la desinstalacion en curso.
+    pub cancels: Mutex<HashSet<String>>,
     pub mica: AtomicBool,
     pub acrylic: AtomicBool,
     /// Tamanos medidos en disco, persistidos en cache/sizes.json.
@@ -26,6 +28,7 @@ impl AppState {
             entries: Mutex::new(HashMap::new()),
             icons: Mutex::new(HashMap::new()),
             jobs: Mutex::new(HashMap::new()),
+            cancels: Mutex::new(HashSet::new()),
             mica: AtomicBool::new(false),
             acrylic: AtomicBool::new(false),
             sizes: Mutex::new(disk::read_sizes_cache()),

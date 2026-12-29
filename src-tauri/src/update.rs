@@ -52,7 +52,7 @@ fn fetch_latest() -> Result<serde_json::Value, String> {
     let url = format!("https://api.github.com/repos/{}/releases/latest", REPO);
     let result = ureq::get(&url)
         .timeout(Duration::from_secs(15))
-        .set("User-Agent", "UninRustable")
+        .set("User-Agent", "UnRUSTaller")
         .set("Accept", "application/vnd.github+json")
         .call();
     match result {
@@ -130,15 +130,15 @@ pub fn install(app: &AppHandle) -> Result<String, String> {
     let name = info
         .asset_name
         .clone()
-        .unwrap_or_else(|| "UninRustable_instalador.exe".to_string());
+        .unwrap_or_else(|| "UnRUSTaller_instalador.exe".to_string());
 
-    let dir = std::env::temp_dir().join("UninRustable_update");
+    let dir = std::env::temp_dir().join("UnRUSTaller_update");
     std::fs::create_dir_all(&dir).map_err(|e| format!("No se pudo preparar la descarga: {}", e))?;
     let path = dir.join(&name);
 
     let resp = ureq::get(&url)
         .timeout(Duration::from_secs(300))
-        .set("User-Agent", "UninRustable")
+        .set("User-Agent", "UnRUSTaller")
         .call()
         .map_err(|e| format!("No se pudo descargar la actualización: {}", e))?;
     let mut reader = resp.into_reader();

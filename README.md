@@ -1,76 +1,78 @@
-# UninRustable
+# UnRUSTaller
 
-Reemplazo gratuito y rápido de la sección «Desinstalar un programa» de Windows. Hecho en Rust con Tauri 2, con interfaz propia transparente y en 3D.
+**English** | [Español](README.es.md)
 
-## Características
+A free and fast replacement for the Windows "Uninstall a program" section. Built in Rust with Tauri 2, with its own transparent 3D interface.
 
-- Lista las aplicaciones instaladas al instante (caché en disco + lectura del registro).
-- Desinstalación normal o silenciosa, con elevación (UAC) cuando hace falta.
-- Punto de restauración opcional antes de desinstalar.
-- Verificación del resultado: espera al desinstalador, comprueba la clave de registro y avisa si quedó incompleta.
-- Detecta restos (carpetas y accesos directos) y los mueve a la papelera.
-- Cola de desinstalación: marca varias apps y desinstálalas una por una.
-- Historial de desinstalaciones.
-- Tamaño real en disco y fecha de último uso.
-- Búsqueda, filtros por tipo, editor, fecha y tamaño; orden por columnas.
-- Apariencia ajustable: tema claro/oscuro/sistema, acrílico, mica, difuso o sólido, color de acento y de fondo, intensidades.
-- Copiar datos de una app con clic derecho.
-- Actualización automática desde las versiones publicadas en GitHub.
-- Se desinstala a sí misma como cualquier otra app (botón Desinstalar en su ficha).
+## Features
 
-## Descarga
+- Lists installed apps instantly (disk cache + registry read).
+- Normal or silent uninstall, with elevation (UAC) when needed.
+- Optional restore point before uninstalling.
+- Result check: waits for the uninstaller, checks the registry key and warns if the uninstall was incomplete.
+- Finds leftovers (folders and shortcuts) and moves them to the Recycle Bin.
+- Uninstall queue: check several apps and uninstall them one by one. You can cancel the running uninstall and stop the queue.
+- Uninstall history.
+- Real disk size and last used date.
+- Search, filters by type, publisher, date and size; sort by columns.
+- Adjustable look: light/dark/system theme, acrylic, mica, blur or solid, accent and background colors, intensities.
+- Copy app data with right click.
+- Automatic update from releases published on GitHub.
+- Uninstalls itself like any other app (Uninstall button on its card).
 
-Instalador más reciente: [Releases](https://github.com/jupaman-GH/UnRUSTaller/releases/latest).
+## Download
 
-Archivo: `UninRustable_<versión>_x64-setup.exe`.
+Latest installer: [Releases](https://github.com/jupaman-GH/UnRUSTaller/releases/latest).
 
-La instalación es por usuario (no pide administrador) y va a `%LOCALAPPDATA%\UninRustable`.
+File: `UnRUSTaller_<version>_x64-setup.exe`.
 
-## Actualizaciones
+The install is per user (no administrator prompt) and goes to `%LOCALAPPDATA%\UnRUSTaller`.
 
-La app consulta la última versión publicada en GitHub al abrirse. Si hay una nueva, aparece un botón «Actualizar a vX.Y.Z» en la barra de título. También se puede buscar a mano en Ajustes («Buscar actualización»).
+## Updates
 
-El botón descarga el instalador de la release, cierra la app y lo ejecuta.
+The app checks the latest version published on GitHub when it opens. If a new version exists, an "Update to vX.Y.Z" button appears in the title bar. You can also check by hand in Settings ("Check for update").
 
-## Compilar
+The button downloads the installer from the release, closes the app and runs it.
 
-Requisitos: Rust, Node.js y los requisitos de Tauri 2 para Windows (WebView2 y Visual Studio Build Tools).
+## Build
+
+Requirements: Rust, Node.js and the Tauri 2 requirements for Windows (WebView2 and Visual Studio Build Tools).
 
 ```bash
 npm install
 npx tauri build
 ```
 
-Los instaladores quedan en:
+Installers are saved in:
 
-- `src-tauri/target/release/bundle/nsis/UninRustable_<versión>_x64-setup.exe`
-- `src-tauri/target/release/bundle/msi/UninRustable_<versión>_x64_en-US.msi`
+- `src-tauri/target/release/bundle/nsis/UnRUSTaller_<version>_x64-setup.exe`
+- `src-tauri/target/release/bundle/msi/UnRUSTaller_<version>_x64_en-US.msi`
 
-Pruebas del backend:
+Backend tests:
 
 ```bash
 cd src-tauri
 cargo test --release --lib
 ```
 
-## Publicar una versión nueva
+## Publish a new version
 
-1. Cambia la versión en `src-tauri/Cargo.toml`, `src-tauri/tauri.conf.json`, `package.json` y `package-lock.json`.
-2. Compila con `npx tauri build`.
-3. Crea la release y sube el instalador NSIS:
+1. Change the version in `src-tauri/Cargo.toml`, `src-tauri/tauri.conf.json`, `package.json` and `package-lock.json`.
+2. Build with `npx tauri build`.
+3. Create the release and upload the NSIS installer:
 
 ```bash
-gh release create v1.0.1 "src-tauri/target/release/bundle/nsis/UninRustable_1.0.1_x64-setup.exe" --title "UninRustable 1.0.1" --notes "Cambios de la versión"
+gh release create v1.0.1 "src-tauri/target/release/bundle/nsis/UnRUSTaller_1.0.1_x64-setup.exe" --title "UnRUSTaller 1.0.1" --notes "Release notes"
 ```
 
-La app detecta la release nueva y ofrece actualizar.
+The app detects the new release and offers the update.
 
-## Estructura
+## Structure
 
-- `src/`: interfaz (HTML, CSS y JavaScript sin frameworks).
-- `src-tauri/src/`: backend en Rust (registro, desinstalación, cola, restos, historial, iconos, actualización).
-- `src-tauri/`: configuración de Tauri e instaladores.
+- `src/`: interface (HTML, CSS and JavaScript, no frameworks).
+- `src-tauri/src/`: Rust backend (registry, uninstall, queue, leftovers, history, icons, update).
+- `src-tauri/`: Tauri configuration and installers.
 
-## Licencia
+## License
 
-Uso libre. Sin garantía.
+Free to use. No warranty.
