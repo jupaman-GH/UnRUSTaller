@@ -20,7 +20,7 @@ Reemplazo gratuito y rápido de la sección «Desinstalar un programa» de Windo
 
 ## Descarga
 
-Instalador más reciente: [Releases](https://github.com/jupaman-GH/UninRUSTaller/releases/latest).
+Instalador más reciente: [Releases](https://github.com/jupaman-GH/UnRUSTaller/releases/latest).
 
 Archivo: `UninRustable_<versión>_x64-setup.exe`.
 

@@ -8,8 +8,8 @@ use serde::Serialize;
 use tauri::AppHandle;
 use winapi::um::shellapi::ShellExecuteW;
 
-const REPO: &str = "jupaman-GH/UninRUSTaller";
-const RELEASES_URL: &str = "https://github.com/jupaman-GH/UninRUSTaller/releases";
+const REPO: &str = "jupaman-GH/UnRUSTaller";
+const RELEASES_URL: &str = "https://github.com/jupaman-GH/UnRUSTaller/releases";
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 /// Datos de la ultima version publicada en GitHub.
