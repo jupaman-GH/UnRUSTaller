@@ -1098,7 +1098,6 @@ function appStillInstalled(job) {
 
 function pollJob(jobId) {
   clearTimeout(pollTimer);
-  let ticks = 0;
   const tick = async () => {
     try {
       const job = await tauriInvoke("uninstall_status", { jobId });
@@ -1106,9 +1105,8 @@ function pollJob(jobId) {
       // Solo actualiza si el dialogo muestra este trabajo.
       if (state.activeJob && state.activeJob.id === jobId) updateProgressModal(job);
       if (job.status === "running") {
-        // Cada ~2 s se relee el registro para reflejar la app si ya desaparecio.
-        ticks++;
-        if (ticks % 13 === 0) await runScanLight();
+        // El backend vigila la clave de registro de la app; aqui solo se lee
+        // el estado del trabajo. No se reescanea todo el registro.
         pollTimer = setTimeout(tick, 150);
         return;
       }
@@ -1215,10 +1213,10 @@ function queueItemHtml(item) {
   }
   const runningMsg =
     item.status === "running"
-      ? `<p class="panel-item-msg">${esc(item.message || "En curso…")} · ${esc(fmtElapsed(item.elapsed_ms))}</p>`
+      ? `<p class="panel-item-msg"><span data-role="queue-msg">${esc(item.message || "En curso…")}</span><span data-role="queue-elapsed"> · ${esc(fmtElapsed(item.elapsed_ms))}</span></p>`
       : "";
   return (
-    `<div class="panel-item${item.status !== "pending" && item.status !== "running" ? " is-done" : ""}">` +
+    `<div class="panel-item${item.status !== "pending" && item.status !== "running" ? " is-done" : ""}" data-queue-id="${esc(item.appId)}">` +
     `<div class="panel-item-main">` +
     `<div class="panel-item-name">${esc(item.name)}</div>` +
     `<div class="panel-item-meta">${statusBadge(item.status)}${chips.join("")}` +
@@ -1260,6 +1258,24 @@ function renderQueueModal() {
     : (done ? `<button class="btn" type="button" data-action="queue-clear-done">Quitar terminadas</button>` : "") +
       `<button class="btn" data-modal-close type="button">Cerrar</button>` +
       `<button class="btn primary" id="queue-start" type="button" ${pending ? "" : "disabled"}>Iniciar cola</button>`;
+  const actionsKey = `${running ? "1" : "0"}|${state.queueCancelRequested ? "1" : "0"}|${done ? "1" : "0"}|${pending ? "1" : "0"}`;
+  const progressKey = `${finished}/${items.length}/${pct}`;
+  // Firma de la lista sin el avance del trabajo en curso: mientras algo corre
+  // solo cambia el texto de tiempo, que se actualiza en sitio.
+  const listSig = items
+    .map((q) =>
+      [
+        q.appId,
+        q.status,
+        q.silent ? "1" : "0",
+        q.restorePoint ? "1" : "0",
+        q.status !== "running" ? q.message || "" : "",
+        q.status !== "running" ? q.elapsed_ms || 0 : "",
+        (q.leftovers || []).map((l) => l.path).join("|"),
+        q.job ? q.job.id : "",
+      ].join("~")
+    )
+    .join("§");
 
   if (!alreadyOpen) {
     modalRootEl.innerHTML =
@@ -1270,14 +1286,15 @@ function renderQueueModal() {
       `</div><button class="modal-x" data-modal-close type="button" aria-label="Cerrar">${X_SVG}</button></div>` +
       `<label class="modal-check"><input type="checkbox" id="queue-restore"${state.queueRestore ? " checked" : ""}${running ? " disabled" : ""}>` +
       `<span>Crear un punto de restauración antes de cada app<small>Opcional. Requiere administrador.</small></span></label>` +
-      `<div id="queue-progress-slot">${progressHtml}</div>` +
-      `<div class="panel-list" id="queue-list">${rows}</div>` +
+      `<div id="queue-progress-slot" data-key="${esc(progressKey)}">${progressHtml}</div>` +
+      `<div class="panel-list" id="queue-list" data-sig="${esc(listSig)}">${rows}</div>` +
       `<div id="queue-msg-slot">${msgHtml}</div>` +
-      `<div class="modal-actions" id="queue-actions">${actions}</div>` +
+      `<div class="modal-actions" id="queue-actions" data-key="${esc(actionsKey)}">${actions}</div>` +
       `</div>`;
   } else {
-    // La cola se refresca cada 150 ms: se actualiza en sitio para no
-    // recrear el dialogo (y su animacion de entrada) en cada refresco.
+    // Se actualiza solo lo que cambia: la lista no se reconstruye mientras
+    // solo avanza el tiempo del trabajo en curso, y los botones no se tocan
+    // si su estado es el mismo (asi el clic y el hover no parpadean).
     const root = modalRootEl.querySelector(".modal");
     const sub = root.querySelector(".modal-sub");
     if (sub && sub.textContent !== subText) sub.textContent = subText;
@@ -1288,16 +1305,37 @@ function renderQueueModal() {
       if (restoreEl.disabled !== running) restoreEl.disabled = running;
     }
     const slot = root.querySelector("#queue-progress-slot");
-    if (slot && slot.innerHTML !== progressHtml) slot.innerHTML = progressHtml;
+    if (slot && slot.dataset.key !== progressKey) {
+      slot.innerHTML = progressHtml;
+      slot.dataset.key = progressKey;
+    }
     const msgSlot = root.querySelector("#queue-msg-slot");
     if (msgSlot && msgSlot.innerHTML !== msgHtml) msgSlot.innerHTML = msgHtml;
     const actEl = root.querySelector("#queue-actions");
-    if (actEl && actEl.innerHTML !== actions) actEl.innerHTML = actions;
+    if (actEl && actEl.dataset.key !== actionsKey) {
+      actEl.innerHTML = actions;
+      actEl.dataset.key = actionsKey;
+    }
     const list = root.querySelector("#queue-list");
-    if (list && list.innerHTML !== rows) {
-      const top = list.scrollTop;
-      list.innerHTML = rows;
-      list.scrollTop = top;
+    if (list) {
+      if (list.dataset.sig !== listSig) {
+        const top = list.scrollTop;
+        list.innerHTML = rows;
+        list.scrollTop = top;
+        list.dataset.sig = listSig;
+      } else {
+        for (const q of items) {
+          if (q.status !== "running") continue;
+          const row = [...list.children].find((el) => el.dataset.queueId === q.appId);
+          if (!row) continue;
+          const msgEl = row.querySelector('[data-role="queue-msg"]');
+          const elapsedEl = row.querySelector('[data-role="queue-elapsed"]');
+          const msg = q.message || "En curso…";
+          if (msgEl && msgEl.textContent !== msg) msgEl.textContent = msg;
+          const elapsed = ` · ${fmtElapsed(q.elapsed_ms)}`;
+          if (elapsedEl && elapsedEl.textContent !== elapsed) elapsedEl.textContent = elapsed;
+        }
+      }
     }
   }
 
@@ -1333,7 +1371,6 @@ async function processQueue() {
   let anySuccess = false;
   let anyFinished = false;
   let lastFailure = null;
-  let ticks = 0;
 
   for (const item of pending) {
     item.restorePoint = state.queueRestore;
@@ -1370,9 +1407,8 @@ async function processQueue() {
         item.leftovers = j.leftovers || [];
         item.job = j;
         if (j.status !== "running") break;
-        // Cada ~2 s se relee el registro: si la app ya no esta, la lista se actualiza.
-        ticks++;
-        if (ticks % 14 === 0) await runScanLight();
+        // El backend vigila solo la clave de registro de la app; no se
+        // reescanea todo el registro mientras la cola trabaja.
         if (isModalKind("queue")) renderQueueModal();
         await sleep(150);
       }
@@ -1921,19 +1957,6 @@ function showApps(apps) {
   if (state.selectedId) {
     const still = apps.find((a) => a.id === state.selectedId);
     if (still) renderDetail(still);
-  }
-}
-
-/** Relee el registro y actualiza la lista sin relanzar la medicion de tamaños. */
-async function runScanLight() {
-  if (!tauriInvoke) return;
-  try {
-    const res = await tauriInvoke("scan_registry");
-    state.scanMs = res.scan_ms;
-    showApps(res.entries);
-    chip(chipScan, `Registro: ${fmtMs(res.scan_ms)}`, res.scan_ms < 120);
-  } catch (e) {
-    /* sin cambios */
   }
 }
 

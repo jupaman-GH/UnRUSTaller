@@ -380,8 +380,9 @@ fn outcome_from_exit(code: i32) -> Outcome {
 
 const UNINSTALL_SUBKEY: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall";
 
-/// Indica si la clave de desinstalacion de la app sigue existiendo en el registro.
-/// Sirve para confirmar que la app se quito de verdad.
+/// Indica si la app sigue instalada: la clave de desinstalacion existe y
+/// conserva su nombre visible. Algunos desinstaladores (Steam) dejan la clave
+/// vacia al quitar la app; sin DisplayName ya no cuenta como instalada.
 fn entry_key_exists(id: &str) -> bool {
     let mut parts = id.splitn(3, '\\');
     let (Some(hive), Some(view), Some(subkey)) = (parts.next(), parts.next(), parts.next()) else {
@@ -405,8 +406,15 @@ fn entry_key_exists(id: &str) -> bool {
     else {
         return false;
     };
-    base.open_subkey_with_flags(subkey, winreg::enums::KEY_READ | view_flag)
-        .is_ok()
+    let Ok(key) = base.open_subkey_with_flags(subkey, winreg::enums::KEY_READ | view_flag)
+    else {
+        return false;
+    };
+    let name: String = match key.get_value("DisplayName") {
+        Ok(v) => v,
+        Err(_) => return false,
+    };
+    !name.trim().is_empty()
 }
 
 /// Lista los nombres de ejecutable de los procesos abiertos, en minusculas.
