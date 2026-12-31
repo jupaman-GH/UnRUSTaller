@@ -210,6 +210,11 @@
     "UnRUSTaller no se puede agregar a la cola: desinstálala desde su ficha, con el botón Desinstalar.":
       "UnRUSTaller cannot be added to the queue: uninstall it from its card with the Uninstall button.",
     "Quitar de la cola": "Remove from queue",
+    "En cola": "Queued",
+    "Ya está en la cola de desinstalación": "Already in the uninstall queue",
+    "Marcar por defecto «Crear un punto de restauración antes de cada app»":
+      "Check \"Create a restore point before each app\" by default",
+    "Se aplica al agregar aplicaciones a la cola.": "Applies when you add applications to the queue.",
     "Restos: {n}": "Leftovers: {n}",
     "En curso…": "Running…",
     "La cola está vacía. Marca aplicaciones con la casilla y pulsa «Enviar a cola», o usa el botón «Cola» en el panel de detalles.":

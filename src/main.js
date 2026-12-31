@@ -69,6 +69,7 @@ const state = {
   queueRunning: false,
   queueCancelRequested: false,
   queueRestore: true,
+  queueMarkSig: "",
   queueMessage: null,
   history: null,
   leftoversMsg: null,
@@ -331,10 +332,11 @@ function iconMarkup(a, cls) {
 function rowHtml(a, index) {
   const sel = a.id === state.selectedId;
   const on = state.checked.has(a.id);
+  const queued = isQueued(a.id);
   return (
-    `<div class="row item${sel ? " is-selected" : ""}${on ? " is-checked" : ""}" role="option" aria-selected="${sel}" data-id="${esc(a.id)}" style="top:${LIST_PAD + index * ROW_H}px">` +
+    `<div class="row item${sel ? " is-selected" : ""}${on ? " is-checked" : ""}${queued ? " is-queued" : ""}" role="option" aria-selected="${sel}" data-id="${esc(a.id)}" style="top:${LIST_PAD + index * ROW_H}px">` +
     `<div class="col col-check"><input type="checkbox" class="row-check" data-check="${esc(a.id)}"${on ? " checked" : ""} tabindex="-1" aria-label="${esc(t("Seleccionar {name} para la cola", { name: a.name }))}"></div>` +
-    `<div class="col col-name">${iconMarkup(a, "app-icon")}<span class="item-name">${esc(a.name)}</span></div>` +
+    `<div class="col col-name">${iconMarkup(a, "app-icon")}<span class="item-name">${esc(a.name)}</span><span class="q-mark"${queued ? "" : " hidden"}>${esc(t("En cola"))}</span></div>` +
     `<div class="col col-publisher">${esc(a.publisher || "—")}</div>` +
     `<div class="col col-version">${esc(a.version || "—")}</div>` +
     `<div class="col col-date">${esc(fmtDate(a.install_date))}</div>` +
@@ -536,14 +538,18 @@ function folderButton(app, target, label) {
 /** Contenido HTML de la ficha de una app. Se usa en el panel lateral y en el de disco. */
 function detailInnerHtml(app) {
   const badges = [];
+  const queued = isQueued(app.id);
   badges.push(app.removable ? badge(t("Se puede desinstalar"), "good") : badge(t("Protegida por el sistema"), "warn"));
   badges.push(badge(app.kind === "msi" ? "MSI" : "EXE", app.kind));
   badges.push(badge(app.hive === "HKLM" ? t("Todos los usuarios") : t("Solo este usuario")));
   if (app.quiet_uninstall_string || app.kind === "msi") badges.push(badge(t("Desinstalación silenciosa"), "good"));
+  if (queued) badges.push(badge(t("En cola"), "queue"));
 
   const action = app.removable
-    ? `<button class="btn danger" type="button" data-action="uninstall" data-id="${esc(app.id)}">${TRASH_SVG}${esc(t("Desinstalar"))}</button>` +
-      `<button class="btn" type="button" data-action="queue" data-id="${esc(app.id)}" title="${esc(t("Agregar a la cola de desinstalación"))}">${QUEUE_SVG}${esc(t("Cola"))}</button>`
+    ? (queued
+        ? `<button class="btn" type="button" disabled title="${esc(t("Ya está en la cola de desinstalación"))}">${QUEUE_SVG}${esc(t("En cola"))}</button>`
+        : `<button class="btn danger" type="button" data-action="uninstall" data-id="${esc(app.id)}">${TRASH_SVG}${esc(t("Desinstalar"))}</button>` +
+          `<button class="btn" type="button" data-action="queue" data-id="${esc(app.id)}" title="${esc(t("Agregar a la cola de desinstalación"))}">${QUEUE_SVG}${esc(t("Cola"))}</button>`)
     : `<button class="btn danger" type="button" disabled>${esc(t("No se puede desinstalar"))}</button>`;
 
   const realBytes = state.sizes.get(app.id);
@@ -755,7 +761,8 @@ async function sendCheckedToQueue() {
   if (selfSkipped) parts.push(t("UnRUSTaller no se puede enviar a la cola: desinstálala desde su ficha."));
   state.queueMessage = parts.join(" ") || null;
   updateQueueBadge();
-  renderQueueModal();
+  // La ventana de la cola no se abre al agregar: solo con el boton Cola.
+  if (!added) renderQueueModal();
 }
 
 /* ---------------- copiar datos (clic derecho) ---------------- */
@@ -1195,25 +1202,66 @@ function isModalKind(kind) {
   return !modalRootEl.hidden && !!modal && modal.dataset.kind === kind;
 }
 
+function isQueued(id) {
+  return state.queue.some((q) => q.appId === id && (q.status === "pending" || q.status === "running"));
+}
+
+function loadQueueRestore() {
+  try {
+    const v = localStorage.getItem(QUEUE_RESTORE_KEY);
+    if (v !== null) return v === "1";
+  } catch (e) {
+    /* sin preferencias guardadas */
+  }
+  return true;
+}
+
+function saveQueueRestore() {
+  try {
+    localStorage.setItem(QUEUE_RESTORE_KEY, state.queueRestore ? "1" : "0");
+  } catch (e) {
+    /* sin almacenamiento */
+  }
+}
+
+function syncQueueMarks() {
+  const ids = new Set(
+    state.queue.filter((q) => q.status === "pending" || q.status === "running").map((q) => q.appId)
+  );
+  const sig = [...ids].sort().join("|");
+  const changed = state.queueMarkSig !== sig;
+  state.queueMarkSig = sig;
+  for (const [id, el] of rowEls) {
+    const on = ids.has(id);
+    el.classList.toggle("is-queued", on);
+    const mark = el.querySelector(".q-mark");
+    if (mark) mark.hidden = !on;
+  }
+  if (!changed) return;
+  if (state.selectedId) {
+    const app = state.apps.find((a) => a.id === state.selectedId);
+    if (app) renderDetail(app);
+  }
+  if (isModalKind("disk")) renderDiskModal();
+}
+
 function updateQueueBadge() {
   const pending = state.queue.filter((q) => q.status === "pending" || q.status === "running").length;
   queueBadge.hidden = pending === 0;
   queueBadge.textContent = String(pending);
+  syncQueueMarks();
 }
 
 async function addToQueue(app) {
   if (!tauriInvoke) return;
   if (state.queue.some((q) => q.appId === app.id && q.status === "pending")) {
     state.queueMessage = t("{name} ya estaba en la cola.", { name: app.name });
-    renderQueueModal();
     return;
   }
   try {
     const plan = await tauriInvoke("uninstall_plan", { appId: app.id });
     if (plan.self_uninstall) {
-      state.queueMessage = t("UnRUSTaller no se puede agregar a la cola: desinstálala desde su ficha, con el botón Desinstalar.");
-      updateQueueBadge();
-      renderQueueModal();
+      showModalMessage(t("Cola de desinstalación"), t("UnRUSTaller no se puede agregar a la cola: desinstálala desde su ficha, con el botón Desinstalar."));
       return;
     }
     state.queue.push({
@@ -1230,8 +1278,8 @@ async function addToQueue(app) {
       job: null,
     });
     state.queueMessage = null;
+    // La app va directo a la cola: la ventana solo se abre con el boton Cola.
     updateQueueBadge();
-    renderQueueModal();
   } catch (err) {
     showModalMessage(t("No se puede desinstalar"), tr(String(err)));
   }
@@ -1476,6 +1524,7 @@ async function processQueue() {
       lastFailure = `${item.name}: ${String(err)}`;
     }
     if (item.status === "running") item.status = "failed";
+    updateQueueBadge();
     if (isModalKind("queue")) renderQueueModal();
   }
 
@@ -1606,9 +1655,10 @@ function renderDiskModal() {
     .map((x) => {
       const pct = Math.max(2, Math.min(100, (x.b / max) * 100));
       const active = x.a.id === state.diskSelectedId;
+      const queued = isQueued(x.a.id);
       return (
-        `<button class="chart-row${active ? " is-active" : ""}" type="button" data-disk-app="${esc(x.a.id)}" title="${esc(x.a.name)} — ${esc(fmtBytes(x.b))}" aria-pressed="${active}">` +
-        `<span class="chart-name">${esc(x.a.name)}</span>` +
+        `<button class="chart-row${active ? " is-active" : ""}${queued ? " is-queued" : ""}" type="button" data-disk-app="${esc(x.a.id)}" title="${esc(x.a.name)} — ${esc(fmtBytes(x.b))}" aria-pressed="${active}">` +
+        `<span class="chart-name"><span class="chart-name-text">${esc(x.a.name)}</span>${queued ? `<span class="q-mark">${esc(t("En cola"))}</span>` : ""}</span>` +
         `<div class="chart-track"><div class="chart-fill${x.real ? "" : " est"}" style="width:${pct.toFixed(1)}%"></div></div>` +
         `<span class="chart-val">${x.real ? "" : "~"}${esc(fmtBytes(x.b))}</span>` +
         `</button>`
@@ -1653,6 +1703,7 @@ function renderDiskModal() {
 
 /* ---------------- apariencia ---------------- */
 
+const QUEUE_RESTORE_KEY = "unrustaller.queue.restore.v1";
 const APPEARANCE_KEY = "unrustaller.appearance.v1";
 const DEFAULT_APPEARANCE = { theme: "system", material: "acrylic", intensity: 60, panel: 34, accent: "#5cc8ff", bg: "auto" };
 const ACCENT_SWATCHES = ["#5cc8ff", "#8b93ff", "#3ddc97", "#fbbf6b", "#ff6b6b", "#e879f9", "#22d3ee", "#a3e635"];
@@ -1850,6 +1901,9 @@ function renderSettingsModal() {
     `<div class="settings-group"><div class="settings-label">${esc(t("Opacidad de los paneles"))} <span id="set-panel-val">${Number(a.panel)}%</span></div>` +
     `<input class="range" type="range" id="set-panel" min="0" max="100" step="1" value="${Number(a.panel)}" aria-label="${esc(t("Opacidad de los paneles"))}"></div>` +
     `<div class="settings-preview">${esc(t("Vista previa: así se ven las tarjetas y los textos con este estilo."))}</div>` +
+    `<div class="settings-group"><div class="settings-label">${esc(t("Cola de desinstalación"))}</div>` +
+    `<label class="modal-check" style="margin-top:0"><input type="checkbox" id="set-queue-restore"${state.queueRestore ? " checked" : ""}>` +
+    `<span>${esc(t("Marcar por defecto «Crear un punto de restauración antes de cada app»"))}<small>${esc(t("Se aplica al agregar aplicaciones a la cola."))}</small></span></label></div>` +
     `<div class="settings-group"><div class="settings-label">${esc(t("Actualizaciones"))} <span>v${esc(state.version || "")}</span></div>` +
     `<p class="panel-item-msg" style="margin:0 0 8px">${esc(t("Busca si hay una versión nueva publicada en GitHub."))}</p>` +
     `<button class="btn" type="button" data-action="check-update">${esc(t("Buscar actualización"))}</button></div>` +
@@ -2413,8 +2467,16 @@ modalRootEl.addEventListener("change", (e) => {
     const cmd = document.getElementById("modal-cmd");
     if (cmd) cmd.textContent = commandFor(state.pending, e.target.checked);
   }
+  if (e.target.id === "set-queue-restore") {
+    state.queueRestore = e.target.checked;
+    saveQueueRestore();
+    for (const q of state.queue) {
+      if (q.status === "pending") q.restorePoint = e.target.checked;
+    }
+  }
   if (e.target.id === "queue-restore") {
     state.queueRestore = e.target.checked;
+    saveQueueRestore();
     for (const q of state.queue) {
       if (q.status === "pending") q.restorePoint = e.target.checked;
     }
@@ -2495,4 +2557,5 @@ chip(chipCount, "— apps");
 chip(chipSize, t("Tamaño: —"));
 updateSortUi();
 initAppearance();
+state.queueRestore = loadQueueRestore();
 boot();
