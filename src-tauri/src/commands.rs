@@ -412,3 +412,55 @@ pub async fn install_update(app: AppHandle) -> Result<String, String> {
 pub fn open_release_page() -> Result<(), String> {
     crate::update::open_release_page()
 }
+
+/* ---------------- abrir carpeta de la app ---------------- */
+
+#[cfg(target_os = "windows")]
+fn open_in_explorer(path: &std::path::Path) -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
+    let mut cmd = std::process::Command::new("explorer.exe");
+    if path.is_file() {
+        // Abre la carpeta y deja seleccionado el archivo.
+        cmd.raw_arg(format!("/select,\"{}\"", path.display()));
+    } else {
+        cmd.raw_arg(format!("\"{}\"", path.display()));
+    }
+    cmd.spawn()
+        .map(|_| ())
+        .map_err(|e| format!("No se pudo abrir la carpeta: {}", e))
+}
+
+/// Abre el Explorador en la carpeta de instalacion de la app o selecciona su
+/// desinstalador. El destino se resuelve en el backend desde el registro.
+#[tauri::command]
+pub fn open_app_path(
+    app_id: String,
+    target: String,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    let entry = state
+        .entries
+        .lock()
+        .unwrap()
+        .get(&app_id)
+        .cloned()
+        .ok_or_else(|| "La aplicación ya no está en la lista.".to_string())?;
+    let path = match target.as_str() {
+        "install" => {
+            disk::install_dir(&entry).ok_or_else(|| "No se encontró la carpeta.".to_string())?
+        }
+        "uninstaller" => {
+            disk::uninstaller_path(&entry).ok_or_else(|| "No se encontró el desinstalador.".to_string())?
+        }
+        _ => return Err("La aplicación ya no está en la lista.".into()),
+    };
+    #[cfg(target_os = "windows")]
+    {
+        open_in_explorer(&path)
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = path;
+        Err("No se pudo abrir la carpeta.".into())
+    }
+}

@@ -2,6 +2,9 @@
 const t0 = performance.now();
 
 // Nombres con prefijo propio: Tauri inyecta scripts en el mismo ambito global.
+const I18N = window.__I18N__;
+const lang = I18N ? I18N.lang : "es";
+if (I18N) I18N.applyStatic();
 const hasTauri = typeof window.__TAURI__ !== "undefined";
 const tauriInvoke = hasTauri && window.__TAURI__.core ? window.__TAURI__.core.invoke.bind(window.__TAURI__.core) : null;
 const tauriWindowApi = hasTauri && window.__TAURI__.window ? window.__TAURI__.window : null;
@@ -71,6 +74,7 @@ const state = {
   leftoversMsg: null,
   update: null,
   version: "",
+  diskSelectedId: null,
 };
 
 const MB = 1024 * 1024;
@@ -90,7 +94,7 @@ const iconPending = new Set();
 const iconQueue = new Set();
 let iconTimer = 0;
 
-const collator = new Intl.Collator("es", { sensitivity: "base", numeric: true });
+const collator = new Intl.Collator(lang === "en" ? "en" : "es", { sensitivity: "base", numeric: true });
 
 /* ---------------- utilidades ---------------- */
 
@@ -117,7 +121,8 @@ function fmtDate(d) {
 }
 
 function fmtElapsed(ms) {
-  return (Math.max(0, ms || 0) / 1000).toFixed(1).replace(".", ",") + " s";
+  const s = (Math.max(0, ms || 0) / 1000).toFixed(1);
+  return (lang === "en" ? s : s.replace(".", ",")) + " s";
 }
 
 /** Formatea bytes del tamano real en disco. */
@@ -146,14 +151,14 @@ function fmtDateTime(ms) {
 
 /** "hoy", "ayer", "hace 5 días"... o la fecha si es antiguo. */
 function fmtLastUsed(ms) {
-  if (ms == null) return "Sin datos";
+  if (ms == null) return t("Sin datos");
   const diff = Date.now() - ms;
   if (diff < 0) return fmtShortDate(ms);
   const days = Math.floor(diff / 86400000);
-  if (days < 1) return "hoy";
-  if (days === 1) return "ayer";
-  if (days < 30) return `hace ${days} días`;
-  if (days < 365) return `hace ${Math.floor(days / 30)} meses`;
+  if (days < 1) return t("hoy");
+  if (days === 1) return t("ayer");
+  if (days < 30) return t("hace {n} días", { n: days });
+  if (days < 365) return t("hace {n} meses", { n: Math.floor(days / 30) });
   return fmtShortDate(ms);
 }
 
@@ -225,6 +230,10 @@ function applyIcon(id, url) {
   }
   if (state.selectedId === id) {
     const el = detailEl.querySelector("[data-icon-id]");
+    if (el) setIconImage(el, url);
+  }
+  if (state.diskSelectedId === id) {
+    const el = modalRootEl.querySelector("#disk-detail [data-icon-id]");
     if (el) setIconImage(el, url);
   }
 }
@@ -324,7 +333,7 @@ function rowHtml(a, index) {
   const on = state.checked.has(a.id);
   return (
     `<div class="row item${sel ? " is-selected" : ""}${on ? " is-checked" : ""}" role="option" aria-selected="${sel}" data-id="${esc(a.id)}" style="top:${LIST_PAD + index * ROW_H}px">` +
-    `<div class="col col-check"><input type="checkbox" class="row-check" data-check="${esc(a.id)}"${on ? " checked" : ""} tabindex="-1" aria-label="Seleccionar ${esc(a.name)} para la cola"></div>` +
+    `<div class="col col-check"><input type="checkbox" class="row-check" data-check="${esc(a.id)}"${on ? " checked" : ""} tabindex="-1" aria-label="${esc(t("Seleccionar {name} para la cola", { name: a.name }))}"></div>` +
     `<div class="col col-name">${iconMarkup(a, "app-icon")}<span class="item-name">${esc(a.name)}</span></div>` +
     `<div class="col col-publisher">${esc(a.publisher || "—")}</div>` +
     `<div class="col col-version">${esc(a.version || "—")}</div>` +
@@ -448,12 +457,12 @@ function renderList(resetScroll) {
   renderWindow(true);
 
   const totalBytes = state.filtered.reduce((sum, a) => sum + (sizeBytes(a) || 0), 0);
-  chip(chipCount, `${state.filtered.length} de ${state.apps.length} apps`);
-  chip(chipSize, `Tamaño: ${fmtBytes(totalBytes)}`);
+  chip(chipCount, t("{n} de {total} apps", { n: state.filtered.length, total: state.apps.length }));
+  chip(chipSize, t("Tamaño: {v}", { v: fmtBytes(totalBytes) }));
   updateFilterUi();
 
   if (state.firstPaintMs != null) {
-    chip(chipVisible, `Visible en ${fmtMs(state.firstPaintMs)}`, state.firstPaintMs < 100);
+    chip(chipVisible, t("Visible en {v}", { v: fmtMs(state.firstPaintMs) }), state.firstPaintMs < 100);
   }
 
   // Si el filtro deja fuera la app seleccionada, se limpia el detalle.
@@ -492,8 +501,8 @@ function emptyDetailHtml() {
   return (
     `<div class="detail-empty">` +
     `<div class="empty-glyph"><div class="plate"></div><div class="plate"></div></div>` +
-    `<p class="empty-title">Elige una aplicación</p>` +
-    `<p class="empty-text">Haz clic en una fila o usa las flechas del teclado para ver su versión, editor, tamaño, ubicación y comando de desinstalación.</p>` +
+    `<p class="empty-title">${esc(t("Elige una aplicación"))}</p>` +
+    `<p class="empty-text">${esc(t("Haz clic en una fila o usa las flechas del teclado para ver su versión, editor, tamaño, ubicación y comando de desinstalación."))}</p>` +
     `</div>`
   );
 }
@@ -506,40 +515,53 @@ function metaItem(label, value, opts = {}) {
   const cls = ["meta-item", opts.span ? "span-2" : "", opts.mono ? "mono" : "", opts.muted ? "muted" : ""]
     .filter(Boolean)
     .join(" ");
-  return `<div class="${cls}"><dt>${esc(label)}</dt><dd class="${[opts.mono ? "mono" : "", opts.muted ? "muted" : ""].join(" ").trim() || "value"}">${esc(value)}</dd></div>`;
+  const ddCls = [opts.mono ? "mono" : "", opts.muted ? "muted" : ""].join(" ").trim() || "value";
+  const dd = `<dd class="${ddCls}">${esc(value)}</dd>`;
+  const body = opts.action ? `<div class="meta-with-action">${dd}${opts.action}</div>` : dd;
+  return `<div class="${cls}"><dt>${esc(label)}</dt>${body}</div>`;
 }
 
 const TRASH_SVG =
   `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 4.5h10M6.2 4.5V3.2h3.6v1.3M4.4 4.5l.5 8.1h6.2l.5-8.1M6.6 7v3.4M9.4 7v3.4" /></svg>`;
 const QUEUE_SVG = `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h7" /></svg>`;
+const FOLDER_SVG =
+  `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4.2a1 1 0 0 1 1-1h3.1l1.3 1.5H13a1 1 0 0 1 1 1v5.6a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1z" /><path d="M2.4 6.7h11.2" /></svg>`;
 
-function renderDetail(app) {
-  if (!app) {
-    detailEl.innerHTML = emptyDetailHtml();
-    return;
-  }
+function folderButton(app, target, label) {
+  return (
+    `<button class="icon-mini path-btn" type="button" data-action="open-path" data-id="${esc(app.id)}" data-target="${target}" title="${esc(label)}" aria-label="${esc(label)}">${FOLDER_SVG}</button>`
+  );
+}
 
+/** Contenido HTML de la ficha de una app. Se usa en el panel lateral y en el de disco. */
+function detailInnerHtml(app) {
   const badges = [];
-  badges.push(app.removable ? badge("Se puede desinstalar", "good") : badge("Protegida por el sistema", "warn"));
+  badges.push(app.removable ? badge(t("Se puede desinstalar"), "good") : badge(t("Protegida por el sistema"), "warn"));
   badges.push(badge(app.kind === "msi" ? "MSI" : "EXE", app.kind));
-  badges.push(badge(app.hive === "HKLM" ? "Todos los usuarios" : "Solo este usuario"));
-  if (app.quiet_uninstall_string || app.kind === "msi") badges.push(badge("Desinstalación silenciosa", "good"));
+  badges.push(badge(app.hive === "HKLM" ? t("Todos los usuarios") : t("Solo este usuario")));
+  if (app.quiet_uninstall_string || app.kind === "msi") badges.push(badge(t("Desinstalación silenciosa"), "good"));
 
   const action = app.removable
-    ? `<button class="btn danger" type="button" data-action="uninstall" data-id="${esc(app.id)}">${TRASH_SVG}Desinstalar</button>` +
-      `<button class="btn" type="button" data-action="queue" data-id="${esc(app.id)}" title="Agregar a la cola de desinstalación">${QUEUE_SVG}Cola</button>`
-    : `<button class="btn danger" type="button" disabled>No se puede desinstalar</button>`;
+    ? `<button class="btn danger" type="button" data-action="uninstall" data-id="${esc(app.id)}">${TRASH_SVG}${esc(t("Desinstalar"))}</button>` +
+      `<button class="btn" type="button" data-action="queue" data-id="${esc(app.id)}" title="${esc(t("Agregar a la cola de desinstalación"))}">${QUEUE_SVG}${esc(t("Cola"))}</button>`
+    : `<button class="btn danger" type="button" disabled>${esc(t("No se puede desinstalar"))}</button>`;
 
   const realBytes = state.sizes.get(app.id);
   const realText =
-    realBytes != null ? fmtBytes(realBytes) : state.sizesStatus === "done" ? "No medible" : "Midiendo…";
+    realBytes != null ? fmtBytes(realBytes) : state.sizesStatus === "done" ? t("No medible") : t("Midiendo…");
   const lastUsed = state.lastUsed.get(app.id);
 
-  detailEl.innerHTML =
+  const installAction = app.install_location
+    ? folderButton(app, "install", t("Abrir carpeta"))
+    : "";
+  const uninstallerAction =
+    app.uninstall_string && app.kind !== "msi" ? folderButton(app, "uninstaller", t("Abrir ubicación")) : "";
+
+  return (
     `<div class="detail-inner">` +
-    `<div class="stage" id="stage">` +
+    `<div class="stage">` +
     `<div class="stage-glow"></div>` +
-    `<div class="stage-card" id="stage-card">` +
+    `<div class="stage-card">` +
     `<div class="stage-plate"></div>` +
     iconMarkup(app, "stage-icon") +
     `</div>` +
@@ -549,23 +571,33 @@ function renderDetail(app) {
     `<div class="d-badges">${badges.join("")}</div>` +
     `<div class="d-actions">${action}</div>` +
     `<dl class="d-meta">` +
-    metaItem("Versión", app.version || "Sin datos", { muted: !app.version }) +
-    metaItem("Instalado", app.install_date ? fmtDate(app.install_date) : "Sin datos", { muted: !app.install_date }) +
-    metaItem("Último uso", fmtLastUsed(lastUsed), { muted: lastUsed == null }) +
-    metaItem("Tamaño en disco", realText, { muted: realBytes == null }) +
-    metaItem("Tamaño declarado", app.estimated_size_kb != null ? fmtSize(app.estimated_size_kb) : "Sin datos", { muted: app.estimated_size_kb == null }) +
-    metaItem("Arquitectura", `${app.registry_view} bits`) +
-    metaItem("Ámbito", app.hive === "HKLM" ? "Todos los usuarios" : "Solo este usuario") +
-    metaItem("Origen", app.windows_installer ? "Windows Installer" : "Programa propio") +
-    metaItem("Ubicación", app.install_location || "No declarada", { span: true, mono: true, muted: !app.install_location }) +
-    metaItem("Comando de desinstalación", app.uninstall_string || "No disponible", { span: true, mono: true, muted: !app.uninstall_string }) +
+    metaItem(t("Versión"), app.version || t("Sin datos"), { muted: !app.version }) +
+    metaItem(t("Instalado"), app.install_date ? fmtDate(app.install_date) : t("Sin datos"), { muted: !app.install_date }) +
+    metaItem(t("Último uso"), fmtLastUsed(lastUsed), { muted: lastUsed == null }) +
+    metaItem(t("Tamaño en disco"), realText, { muted: realBytes == null }) +
+    metaItem(t("Tamaño declarado"), app.estimated_size_kb != null ? fmtSize(app.estimated_size_kb) : t("Sin datos"), { muted: app.estimated_size_kb == null }) +
+    metaItem(t("Arquitectura"), t("{n} bits", { n: app.registry_view })) +
+    metaItem(t("Ámbito"), app.hive === "HKLM" ? t("Todos los usuarios") : t("Solo este usuario")) +
+    metaItem(t("Origen"), app.windows_installer ? t("Windows Installer") : t("Programa propio")) +
+    metaItem(t("Ubicación"), app.install_location || t("No declarada"), { span: true, mono: true, muted: !app.install_location, action: installAction }) +
+    metaItem(t("Comando de desinstalación"), app.uninstall_string || t("No disponible"), { span: true, mono: true, muted: !app.uninstall_string, action: uninstallerAction }) +
     `</dl>` +
-    `</div>`;
+    `</div>`
+  );
+}
+
+function renderDetail(app) {
+  if (!app) {
+    detailEl.innerHTML = emptyDetailHtml();
+    return;
+  }
+
+  detailEl.innerHTML = detailInnerHtml(app);
 
   const iconEl = detailEl.querySelector("[data-icon-id]");
   if (iconEl) registerIconTarget(app.id, iconEl);
 
-  attachTilt();
+  attachTilt(detailEl);
 
   if (!reduceMotion.matches) {
     const inner = detailEl.querySelector(".detail-inner");
@@ -580,9 +612,10 @@ function renderDetail(app) {
 }
 
 /* Efecto 3D: la tarjeta del icono sigue apenas al puntero con suavizado. */
-function attachTilt() {
-  const stage = detailEl.querySelector("#stage");
-  const card = detailEl.querySelector("#stage-card");
+function attachTilt(root) {
+  if (!root) return;
+  const stage = root.querySelector(".stage");
+  const card = root.querySelector(".stage-card");
   if (!stage || !card) return;
 
   let tx = 0, ty = 0, cx = 0, cy = 0, raf = 0;
@@ -639,7 +672,7 @@ function selectApp(id, opts = {}) {
 function updateCheckedUi() {
   const count = state.checked.size;
   queueSelectedBtn.hidden = count === 0;
-  queueSelectedBtn.textContent = `Enviar a cola (${count})`;
+  queueSelectedBtn.textContent = t("Enviar a cola ({n})", { n: count });
   queueSelectedBtn.disabled = count === 0;
   const visible = state.filtered;
   const visibleChecked = visible.reduce((n, a) => n + (state.checked.has(a.id) ? 1 : 0), 0);
@@ -676,7 +709,7 @@ async function sendCheckedToQueue() {
   if (!tauriInvoke || !state.checked.size) return;
   const apps = state.apps.filter((a) => state.checked.has(a.id) && a.removable);
   if (!apps.length) {
-    state.queueMessage = "Las aplicaciones marcadas están protegidas por el sistema y no se pueden desinstalar.";
+    state.queueMessage = t("Las aplicaciones marcadas están protegidas por el sistema y no se pueden desinstalar.");
     renderQueueModal();
     return;
   }
@@ -716,10 +749,10 @@ async function sendCheckedToQueue() {
   state.checked.clear();
   syncChecked();
   const parts = [];
-  if (added) parts.push(`${added} app(s) enviadas a la cola.`);
-  if (skipped) parts.push(`${skipped} ya estaban en la cola.`);
-  if (failed) parts.push(`${failed} no se pudieron agregar.`);
-  if (selfSkipped) parts.push("UnRUSTaller no se puede enviar a la cola: desinstálala desde su ficha.");
+  if (added) parts.push(t("{n} app(s) enviadas a la cola.", { n: added }));
+  if (skipped) parts.push(t("{n} ya estaban en la cola.", { n: skipped }));
+  if (failed) parts.push(t("{n} no se pudieron agregar.", { n: failed }));
+  if (selfSkipped) parts.push(t("UnRUSTaller no se puede enviar a la cola: desinstálala desde su ficha."));
   state.queueMessage = parts.join(" ") || null;
   updateQueueBadge();
   renderQueueModal();
@@ -730,19 +763,19 @@ async function sendCheckedToQueue() {
 function appCopyText(app) {
   const real = state.sizes.get(app.id);
   return [
-    `Nombre: ${app.name}`,
-    `Editor: ${app.publisher || "—"}`,
-    `Versión: ${app.version || "—"}`,
-    `Instalado: ${app.install_date ? fmtDate(app.install_date) : "—"}`,
-    `Último uso: ${fmtLastUsed(state.lastUsed.get(app.id))}`,
-    `Tamaño en disco: ${real != null ? fmtBytes(real) : "—"}`,
-    `Tamaño declarado: ${app.estimated_size_kb != null ? fmtSize(app.estimated_size_kb) : "—"}`,
-    `Tipo: ${(app.kind || "").toUpperCase()}`,
-    `Arquitectura: ${app.registry_view} bits`,
-    `Ámbito: ${app.hive === "HKLM" ? "Todos los usuarios" : "Solo este usuario"}`,
-    `Origen: ${app.windows_installer ? "Windows Installer" : "Programa propio"}`,
-    `Ubicación: ${app.install_location || "—"}`,
-    `Comando de desinstalación: ${app.uninstall_string || "—"}`,
+    `${t("Nombre: ")}${app.name}`,
+    `${t("Editor: ")}${app.publisher || "—"}`,
+    `${t("Versión: ")}${app.version || "—"}`,
+    `${t("Instalado: ")}${app.install_date ? fmtDate(app.install_date) : "—"}`,
+    `${t("Último uso: ")}${fmtLastUsed(state.lastUsed.get(app.id))}`,
+    `${t("Tamaño en disco: ")}${real != null ? fmtBytes(real) : "—"}`,
+    `${t("Tamaño declarado: ")}${app.estimated_size_kb != null ? fmtSize(app.estimated_size_kb) : "—"}`,
+    `${t("Tipo: ")}${(app.kind || "").toUpperCase()}`,
+    `${t("Arquitectura: ")}${t("{n} bits", { n: app.registry_view })}`,
+    `${t("Ámbito: ")}${app.hive === "HKLM" ? t("Todos los usuarios") : t("Solo este usuario")}`,
+    `${t("Origen: ")}${app.windows_installer ? t("Windows Installer") : t("Programa propio")}`,
+    `${t("Ubicación: ")}${app.install_location || "—"}`,
+    `${t("Comando de desinstalación: ")}${app.uninstall_string || "—"}`,
   ].join("\n");
 }
 
@@ -797,12 +830,12 @@ function openRowCtxMenu(app, x, y) {
   const checkedApps = state.checked.size ? state.apps.filter((a) => state.checked.has(a.id)) : [];
   if (checkedApps.length > 1 || (checkedApps.length === 1 && state.checked.has(app.id))) {
     items.push({
-      label: "Copiar seleccionados",
+      label: t("Copiar seleccionados"),
       hint: String(checkedApps.length),
       run: () => copyText(checkedApps.map(appCopyText).join("\n\n")),
     });
   }
-  items.push({ label: "Copiar datos del programa", run: () => copyText(appCopyText(app)) });
+  items.push({ label: t("Copiar datos del programa"), run: () => copyText(appCopyText(app)) });
   showCtxMenu(x, y, items);
 }
 
@@ -817,10 +850,10 @@ function showModalMessage(title, message) {
     `<div class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">` +
     `<div class="modal-head">` +
     `<h2 class="modal-title" id="modal-title">${esc(title)}</h2>` +
-    `<button class="modal-x" data-modal-close type="button" aria-label="Cerrar">${X_SVG}</button>` +
+    `<button class="modal-x" data-modal-close type="button" aria-label="${esc(t("Cerrar"))}">${X_SVG}</button>` +
     `</div>` +
     `<p class="modal-sub">${esc(message)}</p>` +
-    `<div class="modal-actions"><button class="btn primary" data-modal-close type="button">Cerrar</button></div>` +
+    `<div class="modal-actions"><button class="btn primary" data-modal-close type="button">${esc(t("Cerrar"))}</button></div>` +
     `</div>`;
   const b = modalRootEl.querySelector(".modal-actions .btn");
   if (b) b.focus();
@@ -836,7 +869,18 @@ function closeModal() {
   state.leftoversMsg = null;
   state.queueMessage = null;
   state.history = null;
+  state.diskSelectedId = null;
   if (state.activeJob && state.activeJob.status !== "running") state.activeJob = null;
+}
+
+/** Abre el Explorador en la carpeta de la app o en su desinstalador. */
+async function openAppPath(appId, target) {
+  if (!tauriInvoke) return;
+  try {
+    await tauriInvoke("open_app_path", { appId, target });
+  } catch (err) {
+    showModalMessage(t("No se pudo abrir la carpeta"), tr(String(err)));
+  }
 }
 
 function commandFor(pending, silent) {
@@ -853,25 +897,25 @@ function renderConfirmModal(app, plan) {
     `<div class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">` +
     `<div class="modal-head">` +
     `<div>` +
-    `<h2 class="modal-title" id="modal-title">Desinstalar ${esc(app.name)}</h2>` +
-    `<p class="modal-sub">${esc(app.publisher || "Editor desconocido")}${app.version ? " · " + esc(app.version) : ""}</p>` +
+    `<h2 class="modal-title" id="modal-title">${esc(t("Desinstalar"))} ${esc(app.name)}</h2>` +
+    `<p class="modal-sub">${esc(app.publisher || t("Editor desconocido"))}${app.version ? " · " + esc(app.version) : ""}</p>` +
     `</div>` +
-    `<button class="modal-x" data-modal-close type="button" aria-label="Cerrar">${X_SVG}</button>` +
+    `<button class="modal-x" data-modal-close type="button" aria-label="${esc(t("Cerrar"))}">${X_SVG}</button>` +
     `</div>` +
-    `<p class="modal-sub modal-lead">Se ejecutará el desinstalador de la aplicación y se quitará del equipo.</p>` +
+    `<p class="modal-sub modal-lead">${esc(t("Se ejecutará el desinstalador de la aplicación y se quitará del equipo."))}</p>` +
     `<pre class="modal-cmd" id="modal-cmd">${esc(commandFor(state.pending, silentAvailable))}</pre>` +
     (plan.requires_elevation
-      ? `<p class="modal-note">${SHIELD_SVG}<span>Se pedirá permiso de administrador. Acepta el aviso de Windows para continuar.</span></p>`
+      ? `<p class="modal-note">${SHIELD_SVG}<span>${esc(t("Se pedirá permiso de administrador. Acepta el aviso de Windows para continuar."))}</span></p>`
       : "") +
     (silentAvailable
       ? `<label class="modal-check"><input type="checkbox" id="modal-silent" checked>` +
-        `<span>Desinstalación silenciosa<small>Sin ventanas del desinstalador. Recomendado.</small></span></label>`
-      : `<p class="modal-note"><span>Esta aplicación no declara desinstalación silenciosa. Se abrirá su desinstalador.</span></p>`) +
+        `<span>${esc(t("Desinstalación silenciosa"))}<small>${esc(t("Sin ventanas del desinstalador. Recomendado."))}</small></span></label>`
+      : `<p class="modal-note"><span>${esc(t("Esta aplicación no declara desinstalación silenciosa. Se abrirá su desinstalador."))}</span></p>`) +
     `<label class="modal-check"><input type="checkbox" id="modal-restore">` +
-    `<span>Crear un punto de restauración antes<small>Opcional. Requiere administrador. Windows limita a un punto cada 24 horas.</small></span></label>` +
+    `<span>${esc(t("Crear un punto de restauración antes"))}<small>${esc(t("Opcional. Requiere administrador. Windows limita a un punto cada 24 horas."))}</small></span></label>` +
     `<div class="modal-actions">` +
-    `<button class="btn" data-modal-close type="button">Cancelar</button>` +
-    `<button class="btn primary" id="modal-confirm" type="button">Desinstalar</button>` +
+    `<button class="btn" data-modal-close type="button">${esc(t("Cancelar"))}</button>` +
+    `<button class="btn primary" id="modal-confirm" type="button">${esc(t("Desinstalar"))}</button>` +
     `</div>` +
     `</div>`;
   const cancel = modalRootEl.querySelector(".modal-actions .btn");
@@ -885,7 +929,7 @@ async function openUninstall(app) {
     if (plan.self_uninstall) renderSelfConfirmModal(app, plan);
     else renderConfirmModal(app, plan);
   } catch (err) {
-    showModalMessage("No se puede desinstalar", String(err));
+    showModalMessage(t("No se puede desinstalar"), tr(String(err)));
   }
 }
 
@@ -899,19 +943,19 @@ function renderSelfConfirmModal(app, plan) {
     `<div class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">` +
     `<div class="modal-head">` +
     `<div>` +
-    `<h2 class="modal-title" id="modal-title">Desinstalar ${esc(app.name)}</h2>` +
-    `<p class="modal-sub">${esc(app.publisher || "Editor desconocido")}${app.version ? " · " + esc(app.version) : ""} · Es la propia aplicación</p>` +
+    `<h2 class="modal-title" id="modal-title">${esc(t("Desinstalar"))} ${esc(app.name)}</h2>` +
+    `<p class="modal-sub">${esc(app.publisher || t("Editor desconocido"))}${app.version ? " · " + esc(app.version) : ""} · ${esc(t("Es la propia aplicación"))}</p>` +
     `</div>` +
-    `<button class="modal-x" data-modal-close type="button" aria-label="Cerrar">${X_SVG}</button>` +
+    `<button class="modal-x" data-modal-close type="button" aria-label="${esc(t("Cerrar"))}">${X_SVG}</button>` +
     `</div>` +
-    `<p class="modal-sub modal-lead">UnRUSTaller no puede quitarse mientras sigue abierta: su ejecutable está en uso.</p>` +
-    `<p class="modal-note"><span>Al confirmar, la ventana se cerrará y se abrirá el desinstalador oficial de UnRUSTaller. Completa la desinstalación en esa ventana.</span></p>` +
+    `<p class="modal-sub modal-lead">${esc(t("UnRUSTaller no puede quitarse mientras sigue abierta: su ejecutable está en uso."))}</p>` +
+    `<p class="modal-note"><span>${esc(t("Al confirmar, la ventana se cerrará y se abrirá el desinstalador oficial de UnRUSTaller. Completa la desinstalación en esa ventana."))}</span></p>` +
     (plan.requires_elevation
-      ? `<p class="modal-note">${SHIELD_SVG}<span>Se pedirá permiso de administrador.</span></p>`
+      ? `<p class="modal-note">${SHIELD_SVG}<span>${esc(t("Se pedirá permiso de administrador."))}</span></p>`
       : "") +
     `<div class="modal-actions">` +
-    `<button class="btn" data-modal-close type="button">Cancelar</button>` +
-    `<button class="btn danger" id="modal-confirm-self" type="button">Desinstalar y cerrar</button>` +
+    `<button class="btn" data-modal-close type="button">${esc(t("Cancelar"))}</button>` +
+    `<button class="btn danger" id="modal-confirm-self" type="button">${esc(t("Desinstalar y cerrar"))}</button>` +
     `</div>` +
     `</div>`;
   const cancel = modalRootEl.querySelector(".modal-actions .btn");
@@ -928,11 +972,11 @@ async function startSelfUninstall() {
     modalRootEl.innerHTML =
       `<div class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">` +
       `<div class="modal-head"><div>` +
-      `<h2 class="modal-title" id="modal-title">Cerrando UnRUSTaller</h2>` +
-      `<p class="modal-sub">La ventana se cierra y se abre el desinstalador. Termina la desinstalación en esa ventana.</p>` +
+      `<h2 class="modal-title" id="modal-title">${esc(t("Cerrando UnRUSTaller"))}</h2>` +
+      `<p class="modal-sub">${esc(t("La ventana se cierra y se abre el desinstalador. Termina la desinstalación en esa ventana."))}</p>` +
       `</div></div></div>`;
   } catch (err) {
-    showModalMessage("No se pudo iniciar", String(err));
+    showModalMessage(t("No se pudo iniciar"), tr(String(err)));
   }
 }
 
@@ -953,7 +997,7 @@ async function startUninstall() {
     renderProgressModal(job);
     pollJob(job.id);
   } catch (err) {
-    showModalMessage("No se pudo iniciar", String(err));
+    showModalMessage(t("No se pudo iniciar"), tr(String(err)));
   }
 }
 
@@ -963,21 +1007,21 @@ function renderProgressModal(job) {
     `<div class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">` +
     `<div class="modal-head">` +
     `<div>` +
-    `<h2 class="modal-title" id="modal-title">Desinstalando ${esc(job.app_name)}</h2>` +
-    `<p class="modal-sub" id="job-status">${esc(job.message)}</p>` +
+    `<h2 class="modal-title" id="modal-title">${esc(t("Desinstalando"))} ${esc(job.app_name)}</h2>` +
+    `<p class="modal-sub" id="job-status">${esc(tr(job.message))}</p>` +
     `</div>` +
-    `<button class="modal-x" data-modal-close type="button" aria-label="Cerrar">${X_SVG}</button>` +
+    `<button class="modal-x" data-modal-close type="button" aria-label="${esc(t("Cerrar"))}">${X_SVG}</button>` +
     `</div>` +
     `<div class="progress" id="job-progress"><div class="progress-bar"></div></div>` +
     `<div class="job-meta">` +
-    `<span class="job-elapsed" id="job-elapsed">0,0 s</span>` +
-    (job.silent ? badge("Silenciosa", "good") : badge("Con interfaz")) +
-    (job.elevated ? badge("Permisos de administrador", "warn") : "") +
+    `<span class="job-elapsed" id="job-elapsed">${esc(fmtElapsed(0))}</span>` +
+    (job.silent ? badge(t("Silenciosa"), "good") : badge(t("Con interfaz"))) +
+    (job.elevated ? badge(t("Permisos de administrador"), "warn") : "") +
     (job.restore_point
       ? badge(
           job.restore_note && job.restore_note.indexOf("Punto de restauración creado") === 0
-            ? "Punto de restauración"
-            : "Punto de restauración falló",
+            ? t("Punto de restauración")
+            : t("Punto de restauración falló"),
           job.restore_note && job.restore_note.indexOf("Punto de restauración creado") === 0 ? "good" : "warn"
         )
       : "") +
@@ -991,7 +1035,7 @@ function renderProgressModal(job) {
 function updateProgressModal(job) {
   const status = document.getElementById("job-status");
   if (!status) return;
-  status.textContent = job.message;
+  status.textContent = tr(job.message);
 
   const elapsed = document.getElementById("job-elapsed");
   if (elapsed) elapsed.textContent = fmtElapsed(job.elapsed_ms);
@@ -1007,19 +1051,19 @@ function updateProgressModal(job) {
 
   const title = document.getElementById("modal-title");
   if (title) {
-    if (running) title.textContent = `Desinstalando ${job.app_name}`;
-    else if (job.status === "success") title.textContent = `${job.app_name} se desinstaló`;
-    else if (job.status === "cancelled") title.textContent = `Desinstalación cancelada`;
-    else if (job.status === "incomplete") title.textContent = `Desinstalación incompleta`;
-    else title.textContent = `No se pudo desinstalar ${job.app_name}`;
+    if (running) title.textContent = `${t("Desinstalando")} ${job.app_name}`;
+    else if (job.status === "success") title.textContent = `${job.app_name} ${t("se desinstaló")}`;
+    else if (job.status === "cancelled") title.textContent = t("Desinstalación cancelada");
+    else if (job.status === "incomplete") title.textContent = t("Desinstalación incompleta");
+    else title.textContent = t("No se pudo desinstalar {name}", { name: job.app_name });
   }
 
   const actions = document.getElementById("job-actions");
   if (actions && actions.dataset.status !== job.status) {
     actions.dataset.status = job.status;
     actions.innerHTML = running
-      ? `<button class="btn" data-modal-close type="button">Ocultar</button>`
-      : `<button class="btn primary" data-modal-close type="button">Cerrar</button>`;
+      ? `<button class="btn" data-modal-close type="button">${esc(t("Ocultar"))}</button>`
+      : `<button class="btn primary" data-modal-close type="button">${esc(t("Cerrar"))}</button>`;
     if (!running) {
       const b = actions.querySelector("button");
       if (b) b.focus();
@@ -1046,19 +1090,19 @@ function renderJobLeftovers(job) {
   let html = "";
   if (leftovers.length) {
     html +=
-      `<div class="panel-item-meta" style="margin:0"><strong>Restos encontrados: ${leftovers.length}</strong>&nbsp;(${esc(fmtBytes(total))})</div>` +
+      `<div class="panel-item-meta" style="margin:0"><strong>${esc(t("Restos encontrados: {n}", { n: leftovers.length }))}</strong>&nbsp;(${esc(fmtBytes(total))})</div>` +
       `<div class="leftovers-list">` +
       leftovers
         .map(
           (l) =>
-            `<div class="leftover-row"><span class="leftover-path">${esc(l.path)}</span><span class="leftover-kind">${esc(l.kind)}</span><span class="leftover-size">${esc(fmtBytes(l.bytes))}</span></div>`
+            `<div class="leftover-row"><span class="leftover-path">${esc(l.path)}</span><span class="leftover-kind">${esc(tr(l.kind))}</span><span class="leftover-size">${esc(fmtBytes(l.bytes))}</span></div>`
         )
         .join("") +
       `</div>`;
   }
-  if (msg) html += `<p class="panel-item-msg">${esc(msg)}</p>`;
+  if (msg) html += `<p class="panel-item-msg">${esc(tr(msg))}</p>`;
   if (leftovers.length) {
-    html += `<div class="modal-actions" style="margin-top:10px"><button class="btn" type="button" data-action="clean-job-leftovers" data-job="${esc(job.id)}">Mover a la papelera</button></div>`;
+    html += `<div class="modal-actions" style="margin-top:10px"><button class="btn" type="button" data-action="clean-job-leftovers" data-job="${esc(job.id)}">${esc(t("Mover a la papelera"))}</button></div>`;
   }
   block.innerHTML = html;
   const jobActions = modal.querySelector("#job-actions");
@@ -1079,15 +1123,15 @@ async function cleanJobLeftovers(jobId) {
     const removed = new Set(res.removed || []);
     job.leftovers = job.leftovers.filter((l) => !removed.has(l.path));
     if (res.removed && res.removed.length) {
-      state.leftoversMsg = `Se movieron a la papelera: ${res.removed.length} (${fmtBytes(res.freed_bytes)}).`;
+      state.leftoversMsg = t("Se movieron a la papelera: {n} ({size}).", { n: res.removed.length, size: fmtBytes(res.freed_bytes) });
     } else {
-      state.leftoversMsg = "No se pudo mover nada a la papelera.";
+      state.leftoversMsg = t("No se pudo mover nada a la papelera.");
     }
     if (res.failed && res.failed.length) {
-      state.leftoversMsg += ` No se pudo limpiar ${res.failed.length} elemento(s).`;
+      state.leftoversMsg += " " + t("No se pudo limpiar {n} elemento(s).", { n: res.failed.length });
     }
   } catch (e) {
-    state.leftoversMsg = "No se pudieron limpiar los restos.";
+    state.leftoversMsg = t("No se pudieron limpiar los restos.");
   }
   if (state.activeJob && state.activeJob.id === jobId) updateProgressModal(job);
 }
@@ -1116,7 +1160,7 @@ function pollJob(jobId) {
       await runScan();
       if (job.status !== "success" && !appStillInstalled(job)) {
         job.status = "success";
-        job.message = "Desinstalación completada.";
+        job.message = t("Desinstalación completada.");
         state.activeJob = job;
         updateProgressModal(job);
       }
@@ -1130,12 +1174,12 @@ function pollJob(jobId) {
 /* ---------------- cola de desinstalacion ---------------- */
 
 function statusBadge(status) {
-  if (status === "success") return badge("Completada", "good");
-  if (status === "cancelled") return badge("Cancelada", "warn");
-  if (status === "incomplete") return badge("Incompleta", "warn");
-  if (status === "failed") return badge("Fallida", "warn");
-  if (status === "running") return badge("En curso", "msi");
-  return badge("Pendiente");
+  if (status === "success") return badge(t("Completada"), "good");
+  if (status === "cancelled") return badge(t("Cancelada"), "warn");
+  if (status === "incomplete") return badge(t("Incompleta"), "warn");
+  if (status === "failed") return badge(t("Fallida"), "warn");
+  if (status === "running") return badge(t("En curso"), "msi");
+  return badge(t("Pendiente"));
 }
 
 function isModalKind(kind) {
@@ -1152,14 +1196,14 @@ function updateQueueBadge() {
 async function addToQueue(app) {
   if (!tauriInvoke) return;
   if (state.queue.some((q) => q.appId === app.id && q.status === "pending")) {
-    state.queueMessage = `${app.name} ya estaba en la cola.`;
+    state.queueMessage = t("{name} ya estaba en la cola.", { name: app.name });
     renderQueueModal();
     return;
   }
   try {
     const plan = await tauriInvoke("uninstall_plan", { appId: app.id });
     if (plan.self_uninstall) {
-      state.queueMessage = "UnRUSTaller no se puede agregar a la cola: desinstálala desde su ficha, con el botón Desinstalar.";
+      state.queueMessage = t("UnRUSTaller no se puede agregar a la cola: desinstálala desde su ficha, con el botón Desinstalar.");
       updateQueueBadge();
       renderQueueModal();
       return;
@@ -1181,25 +1225,25 @@ async function addToQueue(app) {
     updateQueueBadge();
     renderQueueModal();
   } catch (err) {
-    showModalMessage("No se puede desinstalar", String(err));
+    showModalMessage(t("No se puede desinstalar"), tr(String(err)));
   }
 }
 
 function queueItemHtml(item) {
   const chips = [];
-  if (item.silent) chips.push(badge("Silenciosa", "good"));
-  if (item.restorePoint) chips.push(badge("Punto de restauración"));
-  if (item.status === "running") chips.push(badge("En curso", "msi"));
+  if (item.silent) chips.push(badge(t("Silenciosa"), "good"));
+  if (item.restorePoint) chips.push(badge(t("Punto de restauración")));
+  if (item.status === "running") chips.push(badge(t("En curso"), "msi"));
   const removable =
     item.status === "pending" && !state.queueRunning
-      ? `<button class="icon-mini" type="button" data-action="queue-remove" data-id="${esc(item.appId)}" aria-label="Quitar de la cola" title="Quitar de la cola">${X_SVG}</button>`
+      ? `<button class="icon-mini" type="button" data-action="queue-remove" data-id="${esc(item.appId)}" aria-label="${esc(t("Quitar de la cola"))}" title="${esc(t("Quitar de la cola"))}">${X_SVG}</button>`
       : "";
   let leftHtml = "";
   if (item.leftovers && item.leftovers.length && item.job) {
     const total = item.leftovers.reduce((s, l) => s + (l.bytes || 0), 0);
     leftHtml =
       `<div class="leftovers" style="margin-top:8px;padding-top:8px">` +
-      `<div class="panel-item-meta" style="margin:0"><strong>Restos: ${item.leftovers.length}</strong>&nbsp;(${esc(fmtBytes(total))})</div>` +
+      `<div class="panel-item-meta" style="margin:0"><strong>${esc(t("Restos: {n}", { n: item.leftovers.length }))}</strong>&nbsp;(${esc(fmtBytes(total))})</div>` +
       `<div class="leftovers-list">` +
       item.leftovers
         .map(
@@ -1208,12 +1252,12 @@ function queueItemHtml(item) {
         )
         .join("") +
       `</div>` +
-      `<div class="modal-actions" style="margin-top:8px"><button class="btn" type="button" data-action="clean-job-leftovers" data-job="${esc(item.job.id)}">Mover a la papelera</button></div>` +
+      `<div class="modal-actions" style="margin-top:8px"><button class="btn" type="button" data-action="clean-job-leftovers" data-job="${esc(item.job.id)}">${esc(t("Mover a la papelera"))}</button></div>` +
       `</div>`;
   }
   const runningMsg =
     item.status === "running"
-      ? `<p class="panel-item-msg"><span data-role="queue-msg">${esc(item.message || "En curso…")}</span><span data-role="queue-elapsed"> · ${esc(fmtElapsed(item.elapsed_ms))}</span></p>`
+      ? `<p class="panel-item-msg"><span data-role="queue-msg">${esc(tr(item.message) || t("En curso…"))}</span><span data-role="queue-elapsed"> · ${esc(fmtElapsed(item.elapsed_ms))}</span></p>`
       : "";
   return (
     `<div class="panel-item${item.status !== "pending" && item.status !== "running" ? " is-done" : ""}" data-queue-id="${esc(item.appId)}">` +
@@ -1224,7 +1268,7 @@ function queueItemHtml(item) {
     `</div>` +
     runningMsg +
     (item.status !== "pending" && item.status !== "running" && item.message
-      ? `<p class="panel-item-msg">${esc(item.message)}</p>`
+      ? `<p class="panel-item-msg">${esc(tr(item.message))}</p>`
       : "") +
     leftHtml +
     `</div><div class="panel-item-side">${removable}</div></div>`
@@ -1238,26 +1282,26 @@ function renderQueueModal() {
   modalRootEl.hidden = false;
   const rows = items.length
     ? items.map(queueItemHtml).join("")
-    : `<p class="panel-empty">La cola está vacía. Marca aplicaciones con la casilla y pulsa «Enviar a cola», o usa el botón «Cola» en el panel de detalles.</p>`;
+    : `<p class="panel-empty">${esc(t("La cola está vacía. Marca aplicaciones con la casilla y pulsa «Enviar a cola», o usa el botón «Cola» en el panel de detalles."))}</p>`;
   const pending = items.some((q) => q.status === "pending");
   const done = items.some((q) => q.status !== "pending" && q.status !== "running");
   const finished = items.filter((q) => q.status !== "pending" && q.status !== "running").length;
   const pct = items.length ? Math.round((finished / items.length) * 100) : 0;
   const subText = items.length
-    ? `${items.length} app(s) en la cola. Se desinstalan una por una.`
-    : "Sin aplicaciones en cola.";
+    ? t("{n} app(s) en la cola. Se desinstalan una por una.", { n: items.length })
+    : t("Sin aplicaciones en cola.");
   const progressHtml = items.length
     ? `<div class="progress queue-progress" id="queue-progress"><div class="progress-bar" style="width:${pct}%"></div></div>` +
-      `<p class="chart-note" style="margin-top:6px">${finished} de ${items.length} terminadas.</p>`
+      `<p class="chart-note" style="margin-top:6px">${esc(t("{a} de {b} terminadas.", { a: finished, b: items.length }))}</p>`
     : "";
   const msgHtml = state.queueMessage ? `<p class="panel-item-msg">${esc(state.queueMessage)}</p>` : "";
 
   const actions = running
-    ? `<button class="btn" data-modal-close type="button">Ocultar</button>` +
-      `<button class="btn danger" type="button" data-action="queue-cancel"${state.queueCancelRequested ? " disabled" : ""}>${state.queueCancelRequested ? "Cancelando…" : "Cancelar"}</button>`
-    : (done ? `<button class="btn" type="button" data-action="queue-clear-done">Quitar terminadas</button>` : "") +
-      `<button class="btn" data-modal-close type="button">Cerrar</button>` +
-      `<button class="btn primary" id="queue-start" type="button" ${pending ? "" : "disabled"}>Iniciar cola</button>`;
+    ? `<button class="btn" data-modal-close type="button">${esc(t("Ocultar"))}</button>` +
+      `<button class="btn danger" type="button" data-action="queue-cancel"${state.queueCancelRequested ? " disabled" : ""}>${esc(state.queueCancelRequested ? t("Cancelando…") : t("Cancelar"))}</button>`
+    : (done ? `<button class="btn" type="button" data-action="queue-clear-done">${esc(t("Quitar terminadas"))}</button>` : "") +
+      `<button class="btn" data-modal-close type="button">${esc(t("Cerrar"))}</button>` +
+      `<button class="btn primary" id="queue-start" type="button" ${pending ? "" : "disabled"}>${esc(t("Iniciar cola"))}</button>`;
   const actionsKey = `${running ? "1" : "0"}|${state.queueCancelRequested ? "1" : "0"}|${done ? "1" : "0"}|${pending ? "1" : "0"}`;
   const progressKey = `${finished}/${items.length}/${pct}`;
   // Firma de la lista sin el avance del trabajo en curso: mientras algo corre
@@ -1281,11 +1325,11 @@ function renderQueueModal() {
     modalRootEl.innerHTML =
       `<div class="modal wide" data-kind="queue" role="dialog" aria-modal="true" aria-labelledby="modal-title">` +
       `<div class="modal-head"><div>` +
-      `<h2 class="modal-title" id="modal-title">Cola de desinstalación</h2>` +
+      `<h2 class="modal-title" id="modal-title">${esc(t("Cola de desinstalación"))}</h2>` +
       `<p class="modal-sub">${esc(subText)}</p>` +
-      `</div><button class="modal-x" data-modal-close type="button" aria-label="Cerrar">${X_SVG}</button></div>` +
+      `</div><button class="modal-x" data-modal-close type="button" aria-label="${esc(t("Cerrar"))}">${X_SVG}</button></div>` +
       `<label class="modal-check"><input type="checkbox" id="queue-restore"${state.queueRestore ? " checked" : ""}${running ? " disabled" : ""}>` +
-      `<span>Crear un punto de restauración antes de cada app<small>Opcional. Requiere administrador.</small></span></label>` +
+      `<span>${esc(t("Crear un punto de restauración antes de cada app"))}<small>${esc(t("Opcional. Requiere administrador."))}</small></span></label>` +
       `<div id="queue-progress-slot" data-key="${esc(progressKey)}">${progressHtml}</div>` +
       `<div class="panel-list" id="queue-list" data-sig="${esc(listSig)}">${rows}</div>` +
       `<div id="queue-msg-slot">${msgHtml}</div>` +
@@ -1330,7 +1374,7 @@ function renderQueueModal() {
           if (!row) continue;
           const msgEl = row.querySelector('[data-role="queue-msg"]');
           const elapsedEl = row.querySelector('[data-role="queue-elapsed"]');
-          const msg = q.message || "En curso…";
+          const msg = tr(q.message) || t("En curso…");
           if (msgEl && msgEl.textContent !== msg) msgEl.textContent = msg;
           const elapsed = ` · ${fmtElapsed(q.elapsed_ms)}`;
           if (elapsedEl && elapsedEl.textContent !== elapsed) elapsedEl.textContent = elapsed;
@@ -1349,7 +1393,7 @@ function renderQueueModal() {
 async function cancelQueueRun() {
   if (!state.queueRunning || state.queueCancelRequested) return;
   state.queueCancelRequested = true;
-  state.queueMessage = "Cancelando la desinstalación en curso…";
+  state.queueMessage = t("Cancelando la desinstalación en curso…");
   if (isModalKind("queue")) renderQueueModal();
   const item = state.queue.find((q) => q.status === "running" && q.job);
   if (item && item.job && tauriInvoke) {
@@ -1381,7 +1425,7 @@ async function processQueue() {
     if (state.queueCancelRequested) break;
     if (item.status !== "pending") continue;
     item.status = "running";
-    item.message = item.restorePoint ? "Preparando…" : "Iniciando el desinstalador…";
+    item.message = item.restorePoint ? t("Preparando…") : t("Iniciando el desinstalador…");
     item.elapsed_ms = 0;
     item.job = null;
     if (isModalKind("queue")) renderQueueModal();
@@ -1435,11 +1479,11 @@ async function processQueue() {
   for (const item of pending) {
     if (item.job && item.status !== "success" && !appStillInstalled(item.job)) {
       item.status = "success";
-      item.message = "Desinstalación completada.";
+      item.message = t("Desinstalación completada.");
     }
   }
   if (stopped && state.queue.some((q) => q.status === "pending")) {
-    state.queueMessage = "Cola detenida. Las aplicaciones pendientes siguen en la cola.";
+    state.queueMessage = t("Cola detenida. Las aplicaciones pendientes siguen en la cola.");
   }
   if (isModalKind("queue")) renderQueueModal();
 }
@@ -1453,15 +1497,15 @@ async function cleanQueueLeftovers(jobId) {
     const removed = new Set(res.removed || []);
     item.leftovers = item.leftovers.filter((l) => !removed.has(l.path));
     if (res.removed && res.removed.length) {
-      state.queueMessage = `${item.name}: se movieron a la papelera ${res.removed.length} elemento(s) (${fmtBytes(res.freed_bytes)}).`;
+      state.queueMessage = t("{name}: se movieron a la papelera {n} elemento(s) ({size}).", { name: item.name, n: res.removed.length, size: fmtBytes(res.freed_bytes) });
     } else {
-      state.queueMessage = `${item.name}: no se pudo mover nada a la papelera.`;
+      state.queueMessage = t("{name}: no se pudo mover nada a la papelera.", { name: item.name });
     }
     if (res.failed && res.failed.length) {
-      state.queueMessage += ` No se pudo limpiar ${res.failed.length} elemento(s).`;
+      state.queueMessage += " " + t("No se pudo limpiar {n} elemento(s).", { n: res.failed.length });
     }
   } catch (e) {
-    state.queueMessage = `${item.name}: no se pudieron limpiar los restos.`;
+    state.queueMessage = t("{name}: no se pudieron limpiar los restos.", { name: item.name });
   }
   if (isModalKind("queue")) renderQueueModal();
 }
@@ -1480,21 +1524,21 @@ async function openHistory() {
 
 function historyItemHtml(h) {
   const chips = [];
-  if (h.exit_code != null) chips.push(`<span>código ${h.exit_code}</span>`);
-  if (h.silent) chips.push(badge("Silenciosa", "good"));
-  if (h.elevated) chips.push(badge("Administrador", "warn"));
+  if (h.exit_code != null) chips.push(`<span>${esc(t("código {n}", { n: h.exit_code }))}</span>`);
+  if (h.silent) chips.push(badge(t("Silenciosa"), "good"));
+  if (h.elevated) chips.push(badge(t("Administrador"), "warn"));
   if (h.restore_point) {
     const ok = h.restore_note && h.restore_note.indexOf("Punto de restauración creado") === 0;
-    chips.push(badge(ok ? "Punto de restauración" : "Punto de restauración falló", ok ? "good" : "warn"));
+    chips.push(badge(ok ? t("Punto de restauración") : t("Punto de restauración falló"), ok ? "good" : "warn"));
   }
-  if (h.leftovers_bytes) chips.push(`<span>restos: ${esc(fmtBytes(h.leftovers_bytes))}</span>`);
+  if (h.leftovers_bytes) chips.push(`<span>${esc(t("restos: {v}", { v: fmtBytes(h.leftovers_bytes) }))}</span>`);
   return (
     `<div class="panel-item"><div class="panel-item-main">` +
     `<div class="panel-item-name">${esc(h.app_name)}</div>` +
     `<div class="panel-item-meta">${statusBadge(h.status)}` +
     `<span>${esc(fmtDateTime(h.started_unix_ms))}</span><span>${esc(fmtElapsed(h.elapsed_ms))}</span>${chips.join("")}` +
     `</div>` +
-    (h.message ? `<p class="panel-item-msg">${esc(h.message)}</p>` : "") +
+    (h.message ? `<p class="panel-item-msg">${esc(tr(h.message))}</p>` : "") +
     `</div></div>`
   );
 }
@@ -1504,17 +1548,17 @@ function renderHistoryModal() {
   modalRootEl.hidden = false;
   const rows = list.length
     ? list.map(historyItemHtml).join("")
-    : `<p class="panel-empty">Todavía no desinstalaste nada desde la app.</p>`;
+    : `<p class="panel-empty">${esc(t("Todavía no desinstalaste nada desde la app."))}</p>`;
   modalRootEl.innerHTML =
     `<div class="modal wide" data-kind="history" role="dialog" aria-modal="true" aria-labelledby="modal-title">` +
     `<div class="modal-head"><div>` +
-    `<h2 class="modal-title" id="modal-title">Historial de desinstalaciones</h2>` +
-    `<p class="modal-sub">${list.length ? esc(`${list.length} registro(s), del más reciente al más viejo.`) : "Sin registros."}</p>` +
-    `</div><button class="modal-x" data-modal-close type="button" aria-label="Cerrar">${X_SVG}</button></div>` +
+    `<h2 class="modal-title" id="modal-title">${esc(t("Historial de desinstalaciones"))}</h2>` +
+    `<p class="modal-sub">${list.length ? esc(t("{n} registro(s), del más reciente al más viejo.", { n: list.length })) : esc(t("Sin registros."))}</p>` +
+    `</div><button class="modal-x" data-modal-close type="button" aria-label="${esc(t("Cerrar"))}">${X_SVG}</button></div>` +
     `<div class="panel-list" id="history-list">${rows}</div>` +
     `<div class="modal-actions">` +
-    (list.length ? `<button class="btn" type="button" data-action="history-clear">Vaciar historial</button>` : "") +
-    `<button class="btn primary" data-modal-close type="button">Cerrar</button></div></div>`;
+    (list.length ? `<button class="btn" type="button" data-action="history-clear">${esc(t("Vaciar historial"))}</button>` : "") +
+    `<button class="btn primary" data-modal-close type="button">${esc(t("Cerrar"))}</button></div></div>`;
 }
 
 async function clearHistory() {
@@ -1544,30 +1588,59 @@ function renderDiskModal() {
   const max = top.length ? top[0].b : 1;
   const measured = state.apps.reduce((n, a) => n + (state.sizes.has(a.id) ? 1 : 0), 0);
 
+  // Si la app elegida ya no esta en la lista visible, se cierra el panel.
+  if (state.diskSelectedId && !top.some((x) => x.a.id === state.diskSelectedId)) {
+    state.diskSelectedId = null;
+  }
+  const selected = state.diskSelectedId ? state.apps.find((a) => a.id === state.diskSelectedId) : null;
+
   const rows = top
     .map((x) => {
       const pct = Math.max(2, Math.min(100, (x.b / max) * 100));
+      const active = x.a.id === state.diskSelectedId;
       return (
-        `<div class="chart-row" title="${esc(x.a.name)} — ${esc(fmtBytes(x.b))}">` +
+        `<button class="chart-row${active ? " is-active" : ""}" type="button" data-disk-app="${esc(x.a.id)}" title="${esc(x.a.name)} — ${esc(fmtBytes(x.b))}" aria-pressed="${active}">` +
         `<span class="chart-name">${esc(x.a.name)}</span>` +
         `<div class="chart-track"><div class="chart-fill${x.real ? "" : " est"}" style="width:${pct.toFixed(1)}%"></div></div>` +
         `<span class="chart-val">${x.real ? "" : "~"}${esc(fmtBytes(x.b))}</span>` +
-        `</div>`
+        `</button>`
       );
     })
     .join("");
 
+  const detailHtml = selected
+    ? detailInnerHtml(selected)
+    : `<div class="disk-detail-empty">${esc(t("Selecciona una app de la lista."))}</div>`;
+  const wasOpen = isModalKind("disk") && !!modalRootEl.querySelector("#disk-detail.is-open");
+
   modalRootEl.hidden = false;
   modalRootEl.innerHTML =
-    `<div class="modal wide" data-kind="disk" role="dialog" aria-modal="true" aria-labelledby="modal-title">` +
+    `<div class="modal wide disk-modal" data-kind="disk" role="dialog" aria-modal="true" aria-labelledby="modal-title">` +
     `<div class="modal-head"><div>` +
-    `<h2 class="modal-title" id="modal-title">Uso de disco por aplicación</h2>` +
-    `<p class="modal-sub">Las ${top.length} apps más grandes de ${state.apps.length}.</p>` +
-    `</div><button class="modal-x" data-modal-close type="button" aria-label="Cerrar">${X_SVG}</button></div>` +
-    `<div class="disk-total"><strong>${esc(fmtBytes(total))}</strong><span>en ${items.length} apps con tamaño conocido</span></div>` +
-    (top.length ? `<div class="chart">${rows}</div>` : `<p class="panel-empty">Todavía no hay tamaños disponibles.</p>`) +
-    `<p class="chart-note">Las barras claras usan el tamaño real medido en disco. Las tenues, con «~», usan el tamaño declarado por la app. Medidos: ${measured} de ${state.apps.length}.</p>` +
-    `<div class="modal-actions"><button class="btn primary" data-modal-close type="button">Cerrar</button></div></div>`;
+    `<h2 class="modal-title" id="modal-title">${esc(t("Uso de disco por aplicación"))}</h2>` +
+    `<p class="modal-sub">${esc(t("Las {n} apps más grandes de {total}.", { n: top.length, total: state.apps.length }))}</p>` +
+    `</div><button class="modal-x" data-modal-close type="button" aria-label="${esc(t("Cerrar"))}">${X_SVG}</button></div>` +
+    `<div class="disk-total"><strong>${esc(fmtBytes(total))}</strong><span>${esc(t("en {n} apps con tamaño conocido", { n: items.length }))}</span></div>` +
+    `<div class="disk-layout">` +
+    `<div class="disk-main">` +
+    (top.length ? `<div class="chart">${rows}</div>` : `<p class="panel-empty">${esc(t("Todavía no hay tamaños disponibles."))}</p>`) +
+    `<p class="chart-note">${esc(t("Las barras claras usan el tamaño real medido en disco. Las tenues, con «~», usan el tamaño declarado por la app. Medidos: {a} de {b}.", { a: measured, b: state.apps.length }))}</p>` +
+    `<p class="chart-note">${esc(t("Haz clic en una app para ver sus datos, desinstalarla, enviarla a la cola o abrir su carpeta."))}</p>` +
+    `</div>` +
+    `<aside class="disk-detail" id="disk-detail" aria-live="polite"><div class="disk-detail-inner">${detailHtml}</div></aside>` +
+    `</div>` +
+    `<div class="modal-actions"><button class="btn primary" data-modal-close type="button">${esc(t("Cerrar"))}</button></div></div>`;
+
+  const detailPanel = modalRootEl.querySelector("#disk-detail");
+  if (selected && detailPanel) {
+    // El panel se despliega en el siguiente cuadro para que se vea la animacion;
+    // si ya estaba abierto (por ejemplo al actualizar tamanos) no se repite.
+    if (wasOpen) detailPanel.classList.add("is-open");
+    else requestAnimationFrame(() => detailPanel.classList.add("is-open"));
+    const iconEl = detailPanel.querySelector("[data-icon-id]");
+    if (iconEl) registerIconTarget(selected.id, iconEl);
+    attachTilt(detailPanel);
+  }
 }
 
 /* ---------------- apariencia ---------------- */
@@ -1713,69 +1786,73 @@ function renderSettingsModal() {
   const autoBg = dark ? "#0d0f17" : "#eef2f8";
   const bgValue = a.bg && a.bg !== "auto" ? a.bg : autoBg;
   const themes = [
-    ["light", "Claro"],
-    ["dark", "Oscuro"],
-    ["system", "Sistema"],
+    ["light", t("Claro")],
+    ["dark", t("Oscuro")],
+    ["system", t("Sistema")],
   ];
   const materials = [
-    ["acrylic", "Acrílico", "Desenfoque intenso, poco tinte", "pv-acrylic"],
-    ["mica", "Mica", "Fondo del escritorio", "pv-mica"],
-    ["blur", "Difuso", "Desenfoque suave, más velado", "pv-blur"],
-    ["solid", "Sólido", "Sin transparencia", "pv-solid"],
+    ["acrylic", t("Acrílico"), t("Desenfoque intenso, poco tinte"), "pv-acrylic"],
+    ["mica", t("Mica"), t("Fondo del escritorio"), "pv-mica"],
+    ["blur", t("Difuso"), t("Desenfoque suave, más velado"), "pv-blur"],
+    ["solid", t("Sólido"), t("Sin transparencia"), "pv-solid"],
   ];
   modalRootEl.hidden = false;
   modalRootEl.innerHTML =
     `<div class="modal wide" data-kind="settings" role="dialog" aria-modal="true" aria-labelledby="modal-title">` +
     `<div class="modal-head"><div>` +
-    `<h2 class="modal-title" id="modal-title">Apariencia</h2>` +
-    `<p class="modal-sub">Tema, fondo, acento e intensidades. Se aplica al instante y se guarda.</p>` +
-    `</div><button class="modal-x" data-modal-close type="button" aria-label="Cerrar">${X_SVG}</button></div>` +
-    `<div class="settings-group"><div class="settings-label">Tema</div><div class="segmented" role="group" aria-label="Tema">` +
+    `<h2 class="modal-title" id="modal-title">${esc(t("Apariencia"))}</h2>` +
+    `<p class="modal-sub">${esc(t("Tema, fondo, acento e intensidades. Se aplica al instante y se guarda."))}</p>` +
+    `</div><button class="modal-x" data-modal-close type="button" aria-label="${esc(t("Cerrar"))}">${X_SVG}</button></div>` +
+    `<div class="settings-group"><div class="settings-label">${esc(t("Tema"))}</div><div class="segmented" role="group" aria-label="${esc(t("Tema"))}">` +
     themes
       .map(
         ([v, label]) =>
-          `<button class="seg${a.theme === v ? " is-active" : ""}" type="button" data-action="set-theme" data-value="${v}" aria-pressed="${a.theme === v}">${label}</button>`
+          `<button class="seg${a.theme === v ? " is-active" : ""}" type="button" data-action="set-theme" data-value="${v}" aria-pressed="${a.theme === v}">${esc(label)}</button>`
       )
       .join("") +
     `</div></div>` +
-    `<div class="settings-group"><div class="settings-label">Estilo de fondo</div><div class="settings-tiles">` +
+    `<div class="settings-group"><div class="settings-label">${esc(t("Idioma"))}</div><div class="segmented" role="group" aria-label="${esc(t("Idioma"))}">` +
+    `<button class="seg${lang === "es" ? " is-active" : ""}" type="button" data-action="set-lang" data-value="es" aria-pressed="${lang === "es"}">Español</button>` +
+    `<button class="seg${lang === "en" ? " is-active" : ""}" type="button" data-action="set-lang" data-value="en" aria-pressed="${lang === "en"}">English</button>` +
+    `</div><p class="panel-item-msg" style="margin:8px 0 0">${esc(t("Se recarga la interfaz al cambiar el idioma."))}</p></div>` +
+    `<div class="settings-group"><div class="settings-label">${esc(t("Estilo de fondo"))}</div><div class="settings-tiles">` +
     materials
       .map(
         ([v, label, hint, pv]) =>
-          `<button class="tile${a.material === v ? " is-active" : ""}" type="button" data-action="set-material" data-value="${v}" aria-pressed="${a.material === v}"><span class="tile-preview ${pv}"></span>${label}<small>${hint}</small></button>`
+          `<button class="tile${a.material === v ? " is-active" : ""}" type="button" data-action="set-material" data-value="${v}" aria-pressed="${a.material === v}"><span class="tile-preview ${pv}"></span>${esc(label)}<small>${esc(hint)}</small></button>`
       )
       .join("") +
     `</div></div>` +
-    `<div class="settings-group"><div class="settings-label">Color de acento <span id="set-accent-val">${esc(a.accent)}</span></div><div class="swatches">` +
+    `<div class="settings-group"><div class="settings-label">${esc(t("Color de acento"))} <span id="set-accent-val">${esc(a.accent)}</span></div><div class="swatches">` +
     ACCENT_SWATCHES.map(
       (c) =>
-        `<button class="swatch${String(a.accent).toLowerCase() === c ? " is-active" : ""}" type="button" style="background:${c}" data-action="set-accent" data-value="${c}" aria-label="Acento ${c}"></button>`
+        `<button class="swatch${String(a.accent).toLowerCase() === c ? " is-active" : ""}" type="button" style="background:${c}" data-action="set-accent" data-value="${c}" aria-label="${esc(t("Acento {c}", { c }))}"></button>`
     ).join("") +
-    `<label class="color-field"><input class="color-input" type="color" id="set-accent" value="${esc(a.accent)}" aria-label="Color de acento personalizado"></label>` +
+    `<label class="color-field"><input class="color-input" type="color" id="set-accent" value="${esc(a.accent)}" aria-label="${esc(t("Color de acento personalizado"))}"></label>` +
     `</div></div>` +
-    `<div class="settings-group"><div class="settings-label">Color de fondo <span id="set-bg-val">${esc(a.bg === "auto" ? "Automático" : a.bg)}</span></div><div class="swatches">` +
+    `<div class="settings-group"><div class="settings-label">${esc(t("Color de fondo"))} <span id="set-bg-val">${esc(a.bg === "auto" ? t("Automático") : a.bg)}</span></div><div class="swatches">` +
     BG_SWATCHES.map(
       (c) =>
-        `<button class="swatch${String(a.bg).toLowerCase() === c ? " is-active" : ""}" type="button" style="background:${c}" data-action="set-bg" data-value="${c}" aria-label="Fondo ${c}"></button>`
+        `<button class="swatch${String(a.bg).toLowerCase() === c ? " is-active" : ""}" type="button" style="background:${c}" data-action="set-bg" data-value="${c}" aria-label="${esc(t("Fondo {c}", { c }))}"></button>`
     ).join("") +
-    `<label class="color-field"><input class="color-input" type="color" id="set-bg" value="${esc(bgValue)}" aria-label="Color de fondo personalizado"><button class="link-btn" type="button" data-action="set-bg" data-value="auto"${a.bg === "auto" ? " disabled" : ""}>Automático</button></label>` +
+    `<label class="color-field"><input class="color-input" type="color" id="set-bg" value="${esc(bgValue)}" aria-label="${esc(t("Color de fondo personalizado"))}"><button class="link-btn" type="button" data-action="set-bg" data-value="auto"${a.bg === "auto" ? " disabled" : ""}>${esc(t("Automático"))}</button></label>` +
     `</div></div>` +
-    `<div class="settings-group"><div class="settings-label">Intensidad del fondo <span id="set-intensity-val">${Number(a.intensity)}%</span></div>` +
-    `<input class="range" type="range" id="set-intensity" min="0" max="100" step="1" value="${Number(a.intensity)}" aria-label="Intensidad del fondo"></div>` +
-    `<div class="settings-group"><div class="settings-label">Opacidad de los paneles <span id="set-panel-val">${Number(a.panel)}%</span></div>` +
-    `<input class="range" type="range" id="set-panel" min="0" max="100" step="1" value="${Number(a.panel)}" aria-label="Opacidad de los paneles"></div>` +
-    `<div class="settings-preview">Vista previa: así se ven las tarjetas y los textos con este estilo.</div>` +
-    `<div class="settings-group"><div class="settings-label">Actualizaciones <span>v${esc(state.version || "")}</span></div>` +
-    `<p class="panel-item-msg" style="margin:0 0 8px">Busca si hay una versión nueva publicada en GitHub.</p>` +
-    `<button class="btn" type="button" data-action="check-update">Buscar actualización</button></div>` +
-    `<div class="modal-actions"><button class="btn" type="button" data-action="appearance-reset">Restablecer</button><button class="btn primary" data-modal-close type="button">Listo</button></div></div>`;
+    `<div class="settings-group"><div class="settings-label">${esc(t("Intensidad del fondo"))} <span id="set-intensity-val">${Number(a.intensity)}%</span></div>` +
+    `<input class="range" type="range" id="set-intensity" min="0" max="100" step="1" value="${Number(a.intensity)}" aria-label="${esc(t("Intensidad del fondo"))}"></div>` +
+    `<div class="settings-group"><div class="settings-label">${esc(t("Opacidad de los paneles"))} <span id="set-panel-val">${Number(a.panel)}%</span></div>` +
+    `<input class="range" type="range" id="set-panel" min="0" max="100" step="1" value="${Number(a.panel)}" aria-label="${esc(t("Opacidad de los paneles"))}"></div>` +
+    `<div class="settings-preview">${esc(t("Vista previa: así se ven las tarjetas y los textos con este estilo."))}</div>` +
+    `<div class="settings-group"><div class="settings-label">${esc(t("Actualizaciones"))} <span>v${esc(state.version || "")}</span></div>` +
+    `<p class="panel-item-msg" style="margin:0 0 8px">${esc(t("Busca si hay una versión nueva publicada en GitHub."))}</p>` +
+    `<button class="btn" type="button" data-action="check-update">${esc(t("Buscar actualización"))}</button></div>` +
+    `<div class="modal-actions"><button class="btn" type="button" data-action="appearance-reset">${esc(t("Restablecer"))}</button><button class="btn primary" data-modal-close type="button">${esc(t("Listo"))}</button></div></div>`;
 }
 
 /* ---------------- actualizaciones (GitHub) ---------------- */
 
 async function checkForUpdate(manual) {
   if (!tauriInvoke) return;
-  if (manual) showModalMessage("Buscando actualización", "Consultando la última versión publicada en GitHub…");
+  if (manual) showModalMessage(t("Buscando actualización"), t("Consultando la última versión publicada en GitHub…"));
   try {
     const info = await tauriInvoke("check_update");
     state.update = info;
@@ -1783,16 +1860,16 @@ async function checkForUpdate(manual) {
       tbUpdateEl.hidden = !info.has_update;
       tbUpdateEl.disabled = false;
       if (info.has_update) {
-        tbUpdateEl.textContent = `Actualizar a v${info.latest}`;
-        tbUpdateEl.title = `Descargar e instalar la versión v${info.latest}`;
+        tbUpdateEl.textContent = t("Actualizar a v{v}", { v: info.latest });
+        tbUpdateEl.title = t("Descargar e instalar la versión v{v}", { v: info.latest });
       }
     }
     if (manual) {
       if (info.has_update) renderUpdateModal();
-      else showModalMessage("Sin actualizaciones", `Ya tienes la última versión (v${info.current}).`);
+      else showModalMessage(t("Sin actualizaciones"), t("Ya tienes la última versión (v{v}).", { v: info.current }));
     }
   } catch (e) {
-    if (manual) showModalMessage("No se pudo comprobar", String(e));
+    if (manual) showModalMessage(t("No se pudo comprobar"), tr(String(e)));
   }
 }
 
@@ -1804,18 +1881,18 @@ function renderUpdateModal() {
   modalRootEl.innerHTML =
     `<div class="modal" data-kind="update" role="dialog" aria-modal="true" aria-labelledby="modal-title">` +
     `<div class="modal-head"><div>` +
-    `<h2 class="modal-title" id="modal-title">Actualización disponible</h2>` +
-    `<p class="modal-sub">Tienes v${esc(info.current)} y la última publicada es v${esc(info.latest)}.</p>` +
-    `</div><button class="modal-x" data-modal-close type="button" aria-label="Cerrar">${X_SVG}</button></div>` +
+    `<h2 class="modal-title" id="modal-title">${esc(t("Actualización disponible"))}</h2>` +
+    `<p class="modal-sub">${esc(t("Tienes v{cur} y la última publicada es v{last}.", { cur: info.current, last: info.latest }))}</p>` +
+    `</div><button class="modal-x" data-modal-close type="button" aria-label="${esc(t("Cerrar"))}">${X_SVG}</button></div>` +
     (notes ? `<pre class="update-notes">${esc(notes)}</pre>` : "") +
     (info.asset_url
       ? ""
-      : `<p class="panel-item-msg">La versión nueva todavía no tiene instalador publicado.</p>`) +
+      : `<p class="panel-item-msg">${esc(t("La versión nueva todavía no tiene instalador publicado."))}</p>`) +
     `<p class="panel-item-msg" id="update-status" hidden></p>` +
     `<div class="modal-actions">` +
-    `<button class="btn" type="button" data-action="open-release">Ver en GitHub</button>` +
-    `<button class="btn" data-modal-close type="button">Más tarde</button>` +
-    `<button class="btn primary" id="update-install" type="button"${info.asset_url ? "" : " disabled"}>Descargar e instalar</button>` +
+    `<button class="btn" type="button" data-action="open-release">${esc(t("Ver en GitHub"))}</button>` +
+    `<button class="btn" data-modal-close type="button">${esc(t("Más tarde"))}</button>` +
+    `<button class="btn primary" id="update-install" type="button"${info.asset_url ? "" : " disabled"}>${esc(t("Descargar e instalar"))}</button>` +
     `</div></div>`;
 }
 
@@ -1826,11 +1903,11 @@ async function startUpdate() {
   if (btn) btn.disabled = true;
   if (tbUpdateEl && state.update && state.update.has_update) {
     tbUpdateEl.disabled = true;
-    tbUpdateEl.textContent = "Descargando…";
+    tbUpdateEl.textContent = t("Descargando…");
   }
   if (status) {
     status.hidden = false;
-    status.textContent = "Descargando la actualización… Al terminar, la app se cerrará y se instalará la versión nueva.";
+    status.textContent = t("Descargando la actualización… Al terminar, la app se cerrará y se instalará la versión nueva.");
   }
   try {
     await tauriInvoke("install_update");
@@ -1838,13 +1915,13 @@ async function startUpdate() {
     if (btn) btn.disabled = false;
     if (tbUpdateEl && state.update && state.update.has_update) {
       tbUpdateEl.disabled = false;
-      tbUpdateEl.textContent = `Actualizar a v${state.update.latest}`;
+      tbUpdateEl.textContent = t("Actualizar a v{v}", { v: state.update.latest });
     }
     if (status) {
       status.hidden = false;
-      status.textContent = `No se pudo actualizar: ${String(e)}`;
+      status.textContent = t("No se pudo actualizar: {err}", { err: tr(String(e)) });
     } else {
-      showModalMessage("No se pudo actualizar", String(e));
+      showModalMessage(t("No se pudo actualizar"), tr(String(e)));
     }
   }
 }
@@ -1862,10 +1939,10 @@ function refreshSizesChip() {
     const measured = state.apps.reduce((n, a) => n + (state.sizes.has(a.id) ? 1 : 0), 0);
     if (state.sizesStatus === "done") {
       chipSizes.hidden = false;
-      chip(chipSizes, `Real: ${measured} apps`, measured > 0);
+      chip(chipSizes, t("Real: {n} apps", { n: measured }), measured > 0);
     } else if (state.sizesStatus === "running") {
       chipSizes.hidden = false;
-      chip(chipSizes, `Midiendo: ${measured}/${total}`);
+      chip(chipSizes, t("Midiendo: {a}/{b}", { a: measured, b: total }));
     } else {
       chipSizes.hidden = true;
     }
@@ -1958,7 +2035,7 @@ function populatePublishers() {
   const list = [...counts.entries()].sort((a, b) => b[1] - a[1] || collator.compare(a[0], b[0]));
   if (state.filters.publisher && !counts.has(state.filters.publisher)) state.filters.publisher = "";
   fPublisher.innerHTML =
-    `<option value="">Todos los editores</option>` +
+    `<option value="">${esc(t("Todos los editores"))}</option>` +
     list.map(([p, n]) => `<option value="${esc(p)}">${esc(p)} (${n})</option>`).join("");
   fPublisher.value = state.filters.publisher;
 }
@@ -1989,9 +2066,9 @@ async function runScan() {
     iconPending.clear();
     iconQueue.clear();
     showApps(res.entries);
-    chip(chipScan, `Registro: ${fmtMs(res.scan_ms)}`, res.scan_ms < 120);
+    chip(chipScan, t("Registro: {v}", { v: fmtMs(res.scan_ms) }), res.scan_ms < 120);
   } catch (e) {
-    chip(chipScan, "Registro: error");
+    chip(chipScan, t("Registro: error"));
   } finally {
     refreshEl.disabled = false;
     refreshEl.classList.remove("is-busy");
@@ -2025,8 +2102,8 @@ async function boot() {
     if (cache && cache.entries.length) {
       showApps(cache.entries);
       state.firstPaintMs = performance.now() - t0;
-      chip(chipCache, `Caché: ${fmtMs(state.firstPaintMs)}`, state.firstPaintMs < 50);
-      chip(chipVisible, `Visible en ${fmtMs(state.firstPaintMs)}`, state.firstPaintMs < 100);
+      chip(chipCache, t("Caché: {v}", { v: fmtMs(state.firstPaintMs) }), state.firstPaintMs < 50);
+      chip(chipVisible, t("Visible en {v}", { v: fmtMs(state.firstPaintMs) }), state.firstPaintMs < 100);
     }
   } catch (e) {
     // Sin cache: seguimos con el escaneo en vivo.
@@ -2154,7 +2231,10 @@ detailEl.addEventListener("click", (e) => {
   if (queueBtn) {
     const app = state.apps.find((a) => a.id === queueBtn.dataset.id);
     if (app) addToQueue(app);
+    return;
   }
+  const pathBtn = e.target.closest('[data-action="open-path"]');
+  if (pathBtn) openAppPath(pathBtn.dataset.id, pathBtn.dataset.target);
 });
 
 btnQueue.addEventListener("click", () => {
@@ -2189,9 +2269,33 @@ filterClear.addEventListener("click", () => {
 });
 
 modalRootEl.addEventListener("click", (e) => {
+  const diskRow = e.target.closest("[data-disk-app]");
+  if (diskRow && isModalKind("disk")) {
+    state.diskSelectedId = diskRow.dataset.diskApp;
+    renderDiskModal();
+    return;
+  }
   const act = e.target.closest("[data-action]");
   if (act) {
     const action = act.dataset.action;
+    if (action === "open-path") {
+      openAppPath(act.dataset.id, act.dataset.target);
+      return;
+    }
+    if (action === "uninstall" && !act.disabled) {
+      const app = state.apps.find((a) => a.id === act.dataset.id);
+      if (app) openUninstall(app);
+      return;
+    }
+    if (action === "queue") {
+      const app = state.apps.find((a) => a.id === act.dataset.id);
+      if (app) addToQueue(app);
+      return;
+    }
+    if (action === "set-lang") {
+      if (I18N && act.dataset.value) I18N.setLang(act.dataset.value);
+      return;
+    }
     if (action === "clean-job-leftovers") {
       cleanJobLeftovers(act.dataset.job);
       return;
@@ -2376,11 +2480,11 @@ if (appWindow) {
 }
 
 renderDetail(null);
-chip(chipCache, "Caché: —");
-chip(chipScan, "Registro: —");
-chip(chipVisible, "Visible en —");
+chip(chipCache, t("Caché: —"));
+chip(chipScan, t("Registro: —"));
+chip(chipVisible, t("Visible en —"));
 chip(chipCount, "— apps");
-chip(chipSize, "Tamaño: —");
+chip(chipSize, t("Tamaño: —"));
 updateSortUi();
 initAppearance();
 boot();

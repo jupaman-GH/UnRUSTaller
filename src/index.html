@@ -25,19 +25,19 @@
             <path d="M8.2 11.5v3.6M10 11.5v3.6M11.8 11.5v3.6" stroke="#000" stroke-opacity=".38" stroke-width=".9" stroke-linecap="round" />
           </svg>
           <span class="tb-name" data-tauri-drag-region="deep">UnRUSTaller</span>
-          <span class="tb-version" id="tb-version" title="Versión de la app">v1.0.7</span>
-          <button class="tb-update" id="tb-update" type="button" hidden title="Hay una versión nueva publicada en GitHub">Actualizar</button>
+          <span class="tb-version" id="tb-version" title="Versión de la app" data-i18n-title="Versión de la app">v1.0.8</span>
+          <button class="tb-update" id="tb-update" type="button" hidden title="Hay una versión nueva publicada en GitHub" data-i18n-title="Hay una versión nueva publicada en GitHub" data-i18n="Actualizar">Actualizar</button>
         </div>
         <div class="tb-drag" data-tauri-drag-region="deep"></div>
         <div class="window-controls">
-          <button id="win-min" class="win-btn" type="button" aria-label="Minimizar" title="Minimizar">
+          <button id="win-min" class="win-btn" type="button" aria-label="Minimizar" title="Minimizar" data-i18n-aria="Minimizar" data-i18n-title="Minimizar">
             <svg viewBox="0 0 10 10" aria-hidden="true"><path d="M1 5h8" /></svg>
           </button>
-          <button id="win-max" class="win-btn" type="button" aria-label="Maximizar" title="Maximizar">
+          <button id="win-max" class="win-btn" type="button" aria-label="Maximizar" title="Maximizar" data-i18n-aria="Maximizar" data-i18n-title="Maximizar">
             <svg class="ico-max" viewBox="0 0 10 10" aria-hidden="true"><rect x="1.5" y="1.5" width="7" height="7" rx="1" /></svg>
             <svg class="ico-restore" viewBox="0 0 10 10" aria-hidden="true"><rect x="1.5" y="3.5" width="5" height="5" rx="1" /><path d="M3.5 3.5V2.5a1 1 0 0 1 1-1h3a1 1 0 0 1 1 1v3a1 1 0 0 1-1 1h-1" /></svg>
           </button>
-          <button id="win-close" class="win-btn win-close" type="button" aria-label="Cerrar" title="Cerrar">
+          <button id="win-close" class="win-btn win-close" type="button" aria-label="Cerrar" title="Cerrar" data-i18n-aria="Cerrar" data-i18n-title="Cerrar">
             <svg viewBox="0 0 10 10" aria-hidden="true"><path d="M1.5 1.5l7 7m0-7l-7 7" /></svg>
           </button>
         </div>
@@ -48,38 +48,38 @@
           <svg class="search-ico" viewBox="0 0 16 16" aria-hidden="true">
             <circle cx="7" cy="7" r="4.5" /><path d="M10.4 10.4L14 14" />
           </svg>
-          <input id="search" type="search" placeholder="Buscar por nombre, editor o versión" autocomplete="off" spellcheck="false" aria-label="Buscar aplicaciones" />
+          <input id="search" type="search" placeholder="Buscar por nombre, editor o versión" autocomplete="off" spellcheck="false" aria-label="Buscar aplicaciones" data-i18n-ph="Buscar por nombre, editor o versión" data-i18n-aria="Buscar aplicaciones" />
           <kbd class="search-kbd" aria-hidden="true">/</kbd>
         </div>
-        <div class="segmented" id="filters" role="group" aria-label="Filtrar por tipo">
-          <button class="seg is-active" data-filter="all" type="button" aria-pressed="true">Todas</button>
+        <div class="segmented" id="filters" role="group" aria-label="Filtrar por tipo" data-i18n-aria="Filtrar por tipo">
+          <button class="seg is-active" data-filter="all" type="button" aria-pressed="true" data-i18n="Todas">Todas</button>
           <button class="seg" data-filter="exe" type="button" aria-pressed="false">EXE</button>
           <button class="seg" data-filter="msi" type="button" aria-pressed="false">MSI</button>
         </div>
-        <button id="refresh" class="icon-btn" type="button" aria-label="Volver a leer el registro" title="Volver a leer el registro">
+        <button id="refresh" class="icon-btn" type="button" aria-label="Volver a leer el registro" title="Volver a leer el registro" data-i18n-aria="Volver a leer el registro" data-i18n-title="Volver a leer el registro">
           <svg viewBox="0 0 16 16" aria-hidden="true">
             <path d="M13.2 6.2A5.6 5.6 0 1 0 13.6 9" />
             <path d="M13.4 2.8v3.5H9.9" />
           </svg>
         </button>
-        <button id="btn-disk" class="icon-btn" type="button" aria-label="Uso de disco por aplicación" title="Uso de disco por aplicación">
+        <button id="btn-disk" class="icon-btn" type="button" aria-label="Uso de disco por aplicación" title="Uso de disco por aplicación" data-i18n-aria="Uso de disco por aplicación" data-i18n-title="Uso de disco por aplicación">
           <svg viewBox="0 0 16 16" aria-hidden="true">
             <path d="M2.5 13.5V8.5M6.2 13.5V4.5M9.8 13.5V7M13.5 13.5V2.5" />
           </svg>
         </button>
-        <button id="btn-history" class="icon-btn" type="button" aria-label="Historial de desinstalaciones" title="Historial de desinstalaciones">
+        <button id="btn-history" class="icon-btn" type="button" aria-label="Historial de desinstalaciones" title="Historial de desinstalaciones" data-i18n-aria="Historial de desinstalaciones" data-i18n-title="Historial de desinstalaciones">
           <svg viewBox="0 0 16 16" aria-hidden="true">
             <circle cx="8" cy="8" r="5.6" />
             <path d="M8 5v3.2l2.2 1.4" />
           </svg>
         </button>
-        <button id="btn-queue" class="icon-btn" type="button" aria-label="Cola de desinstalación" title="Cola de desinstalación">
+        <button id="btn-queue" class="icon-btn" type="button" aria-label="Cola de desinstalación" title="Cola de desinstalación" data-i18n-aria="Cola de desinstalación" data-i18n-title="Cola de desinstalación">
           <svg viewBox="0 0 16 16" aria-hidden="true">
             <path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h7" />
           </svg>
           <span class="btn-badge" id="queue-badge" hidden>0</span>
         </button>
-        <button id="btn-settings" class="icon-btn" type="button" aria-label="Apariencia" title="Apariencia">
+        <button id="btn-settings" class="icon-btn" type="button" aria-label="Apariencia" title="Apariencia" data-i18n-aria="Apariencia" data-i18n-title="Apariencia">
           <svg viewBox="0 0 16 16" aria-hidden="true">
             <circle cx="8" cy="8" r="2.2" />
             <path d="M8 1.8v1.6M8 12.6v1.6M1.8 8h1.6M12.6 8h1.6M3.6 3.6l1.1 1.1M11.3 11.3l1.1 1.1M12.4 3.6l-1.1 1.1M4.7 11.3l-1.1 1.1" />
@@ -88,60 +88,61 @@
       </div>
 
       <div class="filter-row" id="filter-row">
-        <select id="f-publisher" class="filter-select" aria-label="Filtrar por editor">
-          <option value="">Todos los editores</option>
+        <select id="f-publisher" class="filter-select" aria-label="Filtrar por editor" data-i18n-aria="Filtrar por editor">
+          <option value="" data-i18n="Todos los editores">Todos los editores</option>
         </select>
-        <select id="f-date" class="filter-select" aria-label="Filtrar por fecha de instalación">
-          <option value="">Cualquier fecha</option>
-          <option value="30">Últimos 30 días</option>
-          <option value="180">Últimos 6 meses</option>
-          <option value="365">Último año</option>
-          <option value="old">Más de un año</option>
-          <option value="none">Sin fecha</option>
+        <select id="f-date" class="filter-select" aria-label="Filtrar por fecha de instalación" data-i18n-aria="Filtrar por fecha de instalación">
+          <option value="" data-i18n="Cualquier fecha">Cualquier fecha</option>
+          <option value="30" data-i18n="Últimos 30 días">Últimos 30 días</option>
+          <option value="180" data-i18n="Últimos 6 meses">Últimos 6 meses</option>
+          <option value="365" data-i18n="Último año">Último año</option>
+          <option value="old" data-i18n="Más de un año">Más de un año</option>
+          <option value="none" data-i18n="Sin fecha">Sin fecha</option>
         </select>
-        <select id="f-size" class="filter-select" aria-label="Filtrar por tamaño">
-          <option value="">Cualquier tamaño</option>
-          <option value="small">Menos de 100 MB</option>
-          <option value="medium">100 MB a 1 GB</option>
-          <option value="large">Más de 1 GB</option>
-          <option value="none">Sin datos</option>
+        <select id="f-size" class="filter-select" aria-label="Filtrar por tamaño" data-i18n-aria="Filtrar por tamaño">
+          <option value="" data-i18n="Cualquier tamaño">Cualquier tamaño</option>
+          <option value="small" data-i18n="Menos de 100 MB">Menos de 100 MB</option>
+          <option value="medium" data-i18n="100 MB a 1 GB">100 MB a 1 GB</option>
+          <option value="large" data-i18n="Más de 1 GB">Más de 1 GB</option>
+          <option value="none" data-i18n="Sin datos">Sin datos</option>
         </select>
-        <button id="filter-clear" class="link-btn" type="button" hidden>Limpiar filtros</button>
-        <button id="queue-selected" class="btn btn-sm accent-soft" type="button" hidden>Enviar a cola (0)</button>
+        <button id="filter-clear" class="link-btn" type="button" hidden data-i18n="Limpiar filtros">Limpiar filtros</button>
+        <button id="queue-selected" class="btn btn-sm accent-soft" type="button" hidden data-i18n="Enviar a cola (0)">Enviar a cola (0)</button>
       </div>
 
       <main class="workspace">
-        <section class="list-pane" aria-label="Aplicaciones instaladas">
+        <section class="list-pane" aria-label="Aplicaciones instaladas" data-i18n-aria="Aplicaciones instaladas">
           <div class="row row-head" id="row-head">
-            <div class="col col-check"><input type="checkbox" id="check-all" aria-label="Seleccionar todas las visibles" title="Seleccionar todas las visibles" /></div>
-            <div class="col col-name"><button class="sort-btn" data-sort="name" type="button" aria-sort="ascending">Nombre</button></div>
-            <div class="col col-publisher"><button class="sort-btn" data-sort="publisher" type="button" aria-sort="none">Editor</button></div>
-            <div class="col col-version">Versión</div>
-            <div class="col col-date"><button class="sort-btn" data-sort="date" type="button" aria-sort="none">Instalado</button></div>
-            <div class="col col-usage"><button class="sort-btn" data-sort="usage" type="button" aria-sort="none">Último uso</button></div>
-            <div class="col col-size"><button class="sort-btn" data-sort="size" type="button" aria-sort="none">Tamaño</button></div>
-            <div class="col col-kind">Tipo</div>
+            <div class="col col-check"><input type="checkbox" id="check-all" aria-label="Seleccionar todas las visibles" title="Seleccionar todas las visibles" data-i18n-aria="Seleccionar todas las visibles" data-i18n-title="Seleccionar todas las visibles" /></div>
+            <div class="col col-name"><button class="sort-btn" data-sort="name" type="button" aria-sort="ascending" data-i18n="Nombre">Nombre</button></div>
+            <div class="col col-publisher"><button class="sort-btn" data-sort="publisher" type="button" aria-sort="none" data-i18n="Editor">Editor</button></div>
+            <div class="col col-version" data-i18n="Versión">Versión</div>
+            <div class="col col-date"><button class="sort-btn" data-sort="date" type="button" aria-sort="none" data-i18n="Instalado">Instalado</button></div>
+            <div class="col col-usage"><button class="sort-btn" data-sort="usage" type="button" aria-sort="none" data-i18n="Último uso">Último uso</button></div>
+            <div class="col col-size"><button class="sort-btn" data-sort="size" type="button" aria-sort="none" data-i18n="Tamaño">Tamaño</button></div>
+            <div class="col col-kind" data-i18n="Tipo">Tipo</div>
           </div>
-          <div id="list" class="list" role="listbox" aria-multiselectable="true" aria-label="Aplicaciones instaladas" tabindex="-1"></div>
+          <div id="list" class="list" role="listbox" aria-multiselectable="true" aria-label="Aplicaciones instaladas" data-i18n-aria="Aplicaciones instaladas" tabindex="-1"></div>
           <div id="empty" class="empty" hidden>
-            <p class="empty-title">Sin resultados</p>
-            <p class="empty-text">Prueba con otro nombre, editor o versión.</p>
+            <p class="empty-title" data-i18n="Sin resultados">Sin resultados</p>
+            <p class="empty-text" data-i18n="Prueba con otro nombre, editor o versión.">Prueba con otro nombre, editor o versión.</p>
           </div>
           <footer class="statusbar">
-            <span class="chip" id="chip-cache">Caché: —</span>
-            <span class="chip" id="chip-scan">Registro: —</span>
-            <span class="chip" id="chip-visible">Visible en —</span>
+            <span class="chip" id="chip-cache" data-i18n="Caché: —">Caché: —</span>
+            <span class="chip" id="chip-scan" data-i18n="Registro: —">Registro: —</span>
+            <span class="chip" id="chip-visible" data-i18n="Visible en —">Visible en —</span>
             <span class="chip" id="chip-count">— apps</span>
-            <span class="chip" id="chip-size">Tamaño: —</span>
+            <span class="chip" id="chip-size" data-i18n="Tamaño: —">Tamaño: —</span>
             <span class="chip" id="chip-sizes" hidden></span>
           </footer>
         </section>
 
-        <aside class="detail-pane" id="detail" aria-label="Detalles de la aplicación"></aside>
+        <aside class="detail-pane" id="detail" aria-label="Detalles de la aplicación" data-i18n-aria="Detalles de la aplicación"></aside>
       </main>
     </div>
     <div id="modal-root" class="modal-root" hidden></div>
     <div id="ctx-menu" class="ctx-menu" role="menu" hidden></div>
+    <script src="i18n.js"></script>
     <script src="main.js"></script>
   </body>
 </html>

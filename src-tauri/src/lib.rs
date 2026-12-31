@@ -103,7 +103,8 @@ pub fn run() {
             commands::clear_history,
             commands::check_update,
             commands::install_update,
-            commands::open_release_page
+            commands::open_release_page,
+            commands::open_app_path
         ])
         .run(tauri::generate_context!())
         .expect("error al iniciar UnRUSTaller");

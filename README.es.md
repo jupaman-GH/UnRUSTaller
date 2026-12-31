@@ -62,7 +62,7 @@ cargo test --release --lib
 3. Crea la release y sube el instalador NSIS:
 
 ```bash
-gh release create v1.0.7 "src-tauri/target/release/bundle/nsis/UnRUSTaller_1.0.7_x64-setup.exe" --title "UnRUSTaller 1.0.7" --notes "Cambios de la versión"
+gh release create v1.0.8 "src-tauri/target/release/bundle/nsis/UnRUSTaller_1.0.8_x64-setup.exe" --title "UnRUSTaller 1.0.8" --notes "Cambios de la versión"
 ```
 
 La app detecta la release nueva y ofrece actualizar.
@@ -76,3 +76,9 @@ La app detecta la release nueva y ofrece actualizar.
 ## Licencia
 
 Uso libre. Sin garantía.
+
+## Donaciones
+
+Estoy desarrollando varios programas más que intentan facilitar el día a día de todos. Todo el software en desarrollo será gratuito. Donar es la verdadera forma de que cada moneda que recibe el desarrollador sea porque realmente se la merece, de forma voluntaria. ¡GRACIAS!
+
+[![ko-fi](https://raw.githubusercontent.com/jupaman-GH/Univert/main/Assets/logomarkLogo.Png)](https://ko-fi.com/friezasama) BUY ME A COFFEE

@@ -224,6 +224,18 @@ pub fn install_dir(entry: &AppEntry) -> Option<PathBuf> {
     None
 }
 
+/// Ruta del ejecutable del desinstalador declarado, si existe en disco.
+pub fn uninstaller_path(entry: &AppEntry) -> Option<PathBuf> {
+    let raw = entry.uninstall_string.as_deref()?;
+    let exe = exe_of(raw)?;
+    let p = PathBuf::from(exe);
+    if p.is_file() {
+        Some(p)
+    } else {
+        None
+    }
+}
+
 /// Extrae la ruta del ejecutable de una linea de comando simple.
 fn exe_of(raw: &str) -> Option<String> {
     let s = raw.trim();
