@@ -903,7 +903,7 @@ function renderConfirmModal(app, plan) {
     `<button class="modal-x" data-modal-close type="button" aria-label="${esc(t("Cerrar"))}">${X_SVG}</button>` +
     `</div>` +
     (plan.files_missing
-      ? `<p class="modal-sub modal-lead">${esc(t("Los archivos de esta aplicación ya no están en el disco. Al confirmar se quitará su entrada del registro para que deje de aparecer en la lista."))}</p>`
+      ? `<p class="modal-sub modal-lead">${esc(t("No se encontraron los archivos de esta aplicación en el disco. Se procederá a borrar su clave del registro para que deje de aparecer en la lista. ¿Quieres continuar?"))}</p>`
       : `<p class="modal-sub modal-lead">${esc(t("Se ejecutará el desinstalador de la aplicación y se quitará del equipo."))}</p>` +
         `<pre class="modal-cmd" id="modal-cmd">${esc(commandFor(state.pending, silentAvailable))}</pre>`) +
     (plan.requires_elevation
@@ -921,7 +921,9 @@ function renderConfirmModal(app, plan) {
         `<span>${esc(t("Crear un punto de restauración antes"))}<small>${esc(t("Opcional. Requiere administrador. Windows limita a un punto cada 24 horas."))}</small></span></label>`) +
     `<div class="modal-actions">` +
     `<button class="btn" data-modal-close type="button">${esc(t("Cancelar"))}</button>` +
-    `<button class="btn primary" id="modal-confirm" type="button">${esc(t("Desinstalar"))}</button>` +
+    (plan.files_missing
+      ? `<button class="btn danger" id="modal-confirm" type="button">${esc(t("Borrar clave del registro"))}</button>`
+      : `<button class="btn primary" id="modal-confirm" type="button">${esc(t("Desinstalar"))}</button>`) +
     `</div>` +
     `</div>`;
   const cancel = modalRootEl.querySelector(".modal-actions .btn");

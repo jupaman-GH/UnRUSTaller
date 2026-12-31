@@ -191,8 +191,9 @@
     "Desinstalación completada.": "Uninstall completed.",
     "Restos encontrados: {n}": "Leftovers found: {n}",
     "Mover a la papelera": "Move to Recycle Bin",
-    "Los archivos de esta aplicación ya no están en el disco. Al confirmar se quitará su entrada del registro para que deje de aparecer en la lista.":
-      "This application's files are no longer on disk. Confirming removes its registry entry so it stops appearing in the list.",
+    "No se encontraron los archivos de esta aplicación en el disco. Se procederá a borrar su clave del registro para que deje de aparecer en la lista. ¿Quieres continuar?":
+      "This application's files were not found on disk. Its registry key will be deleted so it stops appearing in the list. Do you want to continue?",
+    "Borrar clave del registro": "Delete registry key",
     "Se movieron a la papelera: {n} ({size}).": "Moved to the Recycle Bin: {n} ({size}).",
     "No se pudo mover nada a la papelera.": "Nothing could be moved to the Recycle Bin.",
     "No se pudo limpiar {n} elemento(s).": "Could not clean {n} item(s).",

@@ -4,6 +4,16 @@
 
 Reemplazo gratuito y rápido de la sección «Desinstalar un programa» de Windows. Hecho en Rust con Tauri 2, con interfaz propia transparente y en 3D.
 
+## Capturas
+
+Ventana principal: lista de aplicaciones, filtros y datos de la aplicación seleccionada.
+
+![Ventana principal de UnRUSTaller](Pics/Main.png)
+
+Espacio en disco usado por aplicación.
+
+![Espacio en disco usado por aplicación](Pics/Disk.png)
+
 ## Características
 
 - Lista las aplicaciones instaladas al instante (caché en disco + lectura del registro).
@@ -62,7 +72,7 @@ cargo test --release --lib
 3. Crea la release y sube el instalador NSIS:
 
 ```bash
-gh release create v1.0.9 "src-tauri/target/release/bundle/nsis/UnRUSTaller_1.0.9_x64-setup.exe" --title "UnRUSTaller 1.0.9" --notes "Cambios de la versión"
+gh release create v1.0.10 "src-tauri/target/release/bundle/nsis/UnRUSTaller_1.0.10_x64-setup.exe" --title "UnRUSTaller 1.0.10" --notes "Cambios de la versión"
 ```
 
 La app detecta la release nueva y ofrece actualizar.

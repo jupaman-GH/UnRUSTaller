@@ -4,6 +4,16 @@
 
 A free and fast replacement for the Windows "Uninstall a program" section. Built in Rust with Tauri 2, with its own transparent 3D interface.
 
+## Screenshots
+
+Main window: app list, filters and details of the selected app.
+
+![UnRUSTaller main window](Pics/Main.png)
+
+Disk usage by app.
+
+![Disk usage by app](Pics/Disk.png)
+
 ## Features
 
 - Lists installed apps instantly (disk cache + registry read).
@@ -62,7 +72,7 @@ cargo test --release --lib
 3. Create the release and upload the NSIS installer:
 
 ```bash
-gh release create v1.0.9 "src-tauri/target/release/bundle/nsis/UnRUSTaller_1.0.9_x64-setup.exe" --title "UnRUSTaller 1.0.9" --notes "Release notes"
+gh release create v1.0.10 "src-tauri/target/release/bundle/nsis/UnRUSTaller_1.0.10_x64-setup.exe" --title "UnRUSTaller 1.0.10" --notes "Release notes"
 ```
 
 The app detects the new release and offers the update.
