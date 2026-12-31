@@ -75,6 +75,8 @@ pub struct UninstallPlan {
     pub requires_elevation: bool,
     /// La entrada es la propia aplicacion (UnRUSTaller).
     pub self_uninstall: bool,
+    /// El desinstalador ya no existe en disco: solo queda la entrada del registro.
+    pub files_missing: bool,
     pub command: String,
     pub silent_command: Option<String>,
 }
@@ -329,6 +331,7 @@ pub fn plan(entry: &AppEntry) -> Result<UninstallPlan, String> {
         silent_available,
         requires_elevation: requires_elevation(entry),
         self_uninstall: is_self(entry),
+        files_missing: uninstaller_missing(entry, &normal),
         command: normal.display,
         silent_command,
     })
@@ -417,6 +420,88 @@ fn entry_key_exists(id: &str) -> bool {
         Err(_) => return false,
     };
     !name.trim().is_empty()
+}
+
+/// Indica si el ejecutable del desinstalador ya no existe en disco. En ese
+/// caso la app solo conserva su entrada en el registro.
+fn uninstaller_missing(entry: &AppEntry, spec: &CommandSpec) -> bool {
+    if spec.exe.to_string_lossy().to_lowercase().contains("msiexec") {
+        return false;
+    }
+    let exe = Path::new(&spec.exe);
+    if exe.is_file() {
+        return false;
+    }
+    match exe.parent() {
+        Some(dir) if !dir.as_os_str().is_empty() => true,
+        // Solo el nombre: se busca en la carpeta de instalacion declarada.
+        _ => match working_dir(entry) {
+            Some(dir) => !Path::new(&dir).join(exe).is_file(),
+            None => false,
+        },
+    }
+}
+
+/// Devuelve (raiz, vista, subclave) de un id de entrada del registro.
+fn entry_key_parts(id: &str) -> Option<(winreg::HKEY, u8, String)> {
+    let mut parts = id.splitn(3, '\\');
+    let (Some(hive), Some(view), Some(subkey)) = (parts.next(), parts.next(), parts.next()) else {
+        return None;
+    };
+    if subkey.is_empty() {
+        return None;
+    }
+    let root = match hive {
+        "HKLM" => winreg::enums::HKEY_LOCAL_MACHINE,
+        "HKCU" => winreg::enums::HKEY_CURRENT_USER,
+        _ => return None,
+    };
+    let view_num: u8 = match view {
+        "32" => 32,
+        "64" => 64,
+        _ => return None,
+    };
+    Some((root, view_num, subkey.to_string()))
+}
+
+/// Quita la clave de desinstalacion de la app del registro, igual que hace el
+/// panel de control de Windows cuando los archivos ya no existen. Si la clave
+/// es de todos los usuarios y no hay permisos, se pide elevacion (UAC) y se
+/// usa reg.exe.
+pub fn remove_entry_key(id: &str) -> Result<(), String> {
+    let Some((root, view, subkey)) = entry_key_parts(id) else {
+        return Err("No se pudo leer la clave del registro de la aplicación.".into());
+    };
+    let flag = if view == 32 {
+        winreg::enums::KEY_WOW64_32KEY
+    } else {
+        winreg::enums::KEY_WOW64_64KEY
+    };
+    if id.starts_with("HKLM\\") && !is_elevated() {
+        let path = format!("HKLM\\{}\\{}", UNINSTALL_SUBKEY, subkey);
+        let args = vec![
+            OsString::from("delete"),
+            OsString::from(&path),
+            OsString::from("/f"),
+            OsString::from(if view == 32 { "/reg:32" } else { "/reg:64" }),
+        ];
+        return match run_elevated_raw(OsStr::new("reg.exe"), &args, None, None, &|| false) {
+            RunResult::Exit(0) => Ok(()),
+            RunResult::Exit(_) => Err("No se pudo quitar la entrada del registro.".into()),
+            RunResult::Cancelled => {
+                Err("Cancelada: no se concedió el permiso de administrador.".into())
+            }
+            RunResult::Failed(msg) => Err(msg),
+        };
+    }
+    let base = winreg::RegKey::predef(root)
+        .open_subkey_with_flags(UNINSTALL_SUBKEY, winreg::enums::KEY_ALL_ACCESS | flag)
+        .map_err(|_| "No se pudo abrir la clave de desinstalación del registro.".to_string())?;
+    match base.delete_subkey_all(&subkey) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(_) => Err("No se pudo quitar la entrada del registro.".into()),
+    }
 }
 
 /// Lista los nombres de ejecutable de los procesos abiertos, en minusculas.
@@ -816,6 +901,7 @@ fn spawn_job(
 ) -> UninstallJob {
     let started = crate::cache::now_unix_ms();
     let id = format!("job-{}-{}", started, JOB_SEQ.fetch_add(1, Ordering::Relaxed));
+    let missing = uninstaller_missing(&entry, &spec);
     let job = UninstallJob {
         id: id.clone(),
         app_id: entry.id.clone(),
@@ -825,7 +911,9 @@ fn spawn_job(
         elevated,
         status: "running".into(),
         exit_code: None,
-        message: if elevated {
+        message: if missing {
+            "Quitando la entrada del registro…".into()
+        } else if elevated {
             "Esperando permiso de administrador (UAC)…".into()
         } else if silent {
             "Desinstalando en silencio…".into()
@@ -855,8 +943,9 @@ fn spawn_job(
         };
 
         // Punto de restauracion opcional. Si falla, se sigue con la desinstalacion.
+        // No aplica si solo se quita la entrada huerfana del registro.
         let mut restore_note: Option<String> = None;
-        if restore_point {
+        if restore_point && !missing {
             set_job_message(&app, &job_id, "Creando punto de restauración…");
             match create_restore_point(&entry.name, &cancel) {
                 Ok(()) => restore_note = Some("Punto de restauración creado.".to_string()),
@@ -877,7 +966,38 @@ fn spawn_job(
             .map(|n| n.to_string_lossy().to_lowercase());
         let is_msi_cmd = spec.exe.to_string_lossy().to_lowercase().contains("msiexec");
 
-        let mut outcome = run_command(&entry, &spec, elevated, &cancel);
+        let mut outcome = if missing {
+            // Los archivos ya no existen: se quita la entrada del registro, como
+            // hace el panel de control de Windows en ese caso.
+            match remove_entry_key(&entry.id) {
+                Ok(()) => Outcome {
+                    status: "success",
+                    exit_code: Some(0),
+                    message: "Los archivos de la aplicación ya no estaban. Se quitó su registro para que no aparezca en la lista.".into(),
+                },
+                Err(msg) => Outcome {
+                    status: if msg.starts_with("Cancelada") { "cancelled" } else { "failed" },
+                    exit_code: None,
+                    message: msg,
+                },
+            }
+        } else {
+            run_command(&entry, &spec, elevated, &cancel)
+        };
+
+        // MSI: si Windows ya no conoce el producto (1605/1606), la entrada
+        // quedo huerfana y se quita igual que en el caso anterior.
+        if outcome.status == "failed"
+            && matches!(outcome.exit_code, Some(1605) | Some(1606))
+            && entry_key_exists(&entry.id)
+            && remove_entry_key(&entry.id).is_ok()
+        {
+            outcome = Outcome {
+                status: "success",
+                exit_code: outcome.exit_code,
+                message: "Los archivos de la aplicación ya no estaban. Se quitó su registro para que no aparezca en la lista.".into(),
+            };
+        }
 
         // Si el desinstalador devolvio error pero la clave ya no existe, la app
         // si se quito: cuenta como exito.
@@ -1047,10 +1167,19 @@ pub fn start(
     if is_self(&entry) {
         return Err("UnRUSTaller no puede desinstalarse mientras sigue abierta. Usa el botón Desinstalar de su ficha.".into());
     }
-    if silent && !supports_silent(&entry) {
+    let normal = build_command(&entry, false);
+    let missing = normal
+        .as_ref()
+        .map(|s| uninstaller_missing(&entry, s))
+        .unwrap_or(false);
+    if silent && !supports_silent(&entry) && !missing {
         return Err("Esta aplicación no declara desinstalación silenciosa.".into());
     }
-    let spec = build_command(&entry, silent)?;
+    let spec = if silent && !missing {
+        build_command(&entry, silent)?
+    } else {
+        normal?
+    };
     let elevated = requires_elevation(&entry);
     Ok(spawn_job(app, state, entry, silent, spec, elevated, restore_point))
 }
@@ -1105,6 +1234,25 @@ mod tests {
         assert_eq!(spec.exe, OsString::from("C:\\Program Files\\App\\uninst.exe"));
         assert_eq!(spec.args, vec![OsString::from("/S")]);
         assert_eq!(spec.display, "\"C:\\Program Files\\App\\uninst.exe\" /S");
+    }
+
+    #[test]
+    fn missing_uninstaller_is_detected() {
+        let e = sample("C:\\NoExiste\\App\\uninst.exe", None, false);
+        let spec = build_command(&e, false).unwrap();
+        assert!(uninstaller_missing(&e, &spec));
+        let msi = sample("MsiExec.exe /I{11111111-2222-3333-4444-555555555555}", None, true);
+        let spec = build_command(&msi, false).unwrap();
+        assert!(!uninstaller_missing(&msi, &spec));
+    }
+
+    #[test]
+    fn entry_id_is_parsed() {
+        let parts = entry_key_parts("HKLM\\32\\AppX").unwrap();
+        assert_eq!(parts.1, 32);
+        assert_eq!(parts.2, "AppX");
+        assert!(entry_key_parts("NOPE\\64\\algo").is_none());
+        assert!(entry_key_parts("HKLM\\64\\").is_none());
     }
 
     #[test]

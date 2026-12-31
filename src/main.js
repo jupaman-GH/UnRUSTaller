@@ -902,17 +902,23 @@ function renderConfirmModal(app, plan) {
     `</div>` +
     `<button class="modal-x" data-modal-close type="button" aria-label="${esc(t("Cerrar"))}">${X_SVG}</button>` +
     `</div>` +
-    `<p class="modal-sub modal-lead">${esc(t("Se ejecutará el desinstalador de la aplicación y se quitará del equipo."))}</p>` +
-    `<pre class="modal-cmd" id="modal-cmd">${esc(commandFor(state.pending, silentAvailable))}</pre>` +
+    (plan.files_missing
+      ? `<p class="modal-sub modal-lead">${esc(t("Los archivos de esta aplicación ya no están en el disco. Al confirmar se quitará su entrada del registro para que deje de aparecer en la lista."))}</p>`
+      : `<p class="modal-sub modal-lead">${esc(t("Se ejecutará el desinstalador de la aplicación y se quitará del equipo."))}</p>` +
+        `<pre class="modal-cmd" id="modal-cmd">${esc(commandFor(state.pending, silentAvailable))}</pre>`) +
     (plan.requires_elevation
       ? `<p class="modal-note">${SHIELD_SVG}<span>${esc(t("Se pedirá permiso de administrador. Acepta el aviso de Windows para continuar."))}</span></p>`
       : "") +
-    (silentAvailable
-      ? `<label class="modal-check"><input type="checkbox" id="modal-silent" checked>` +
-        `<span>${esc(t("Desinstalación silenciosa"))}<small>${esc(t("Sin ventanas del desinstalador. Recomendado."))}</small></span></label>`
-      : `<p class="modal-note"><span>${esc(t("Esta aplicación no declara desinstalación silenciosa. Se abrirá su desinstalador."))}</span></p>`) +
-    `<label class="modal-check"><input type="checkbox" id="modal-restore">` +
-    `<span>${esc(t("Crear un punto de restauración antes"))}<small>${esc(t("Opcional. Requiere administrador. Windows limita a un punto cada 24 horas."))}</small></span></label>` +
+    (plan.files_missing
+      ? ""
+      : silentAvailable
+        ? `<label class="modal-check"><input type="checkbox" id="modal-silent" checked>` +
+          `<span>${esc(t("Desinstalación silenciosa"))}<small>${esc(t("Sin ventanas del desinstalador. Recomendado."))}</small></span></label>`
+        : `<p class="modal-note"><span>${esc(t("Esta aplicación no declara desinstalación silenciosa. Se abrirá su desinstalador."))}</span></p>`) +
+    (plan.files_missing
+      ? ""
+      : `<label class="modal-check"><input type="checkbox" id="modal-restore">` +
+        `<span>${esc(t("Crear un punto de restauración antes"))}<small>${esc(t("Opcional. Requiere administrador. Windows limita a un punto cada 24 horas."))}</small></span></label>`) +
     `<div class="modal-actions">` +
     `<button class="btn" data-modal-close type="button">${esc(t("Cancelar"))}</button>` +
     `<button class="btn primary" id="modal-confirm" type="button">${esc(t("Desinstalar"))}</button>` +

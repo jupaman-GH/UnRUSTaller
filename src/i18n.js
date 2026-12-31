@@ -191,6 +191,8 @@
     "Desinstalación completada.": "Uninstall completed.",
     "Restos encontrados: {n}": "Leftovers found: {n}",
     "Mover a la papelera": "Move to Recycle Bin",
+    "Los archivos de esta aplicación ya no están en el disco. Al confirmar se quitará su entrada del registro para que deje de aparecer en la lista.":
+      "This application's files are no longer on disk. Confirming removes its registry entry so it stops appearing in the list.",
     "Se movieron a la papelera: {n} ({size}).": "Moved to the Recycle Bin: {n} ({size}).",
     "No se pudo mover nada a la papelera.": "Nothing could be moved to the Recycle Bin.",
     "No se pudo limpiar {n} elemento(s).": "Could not clean {n} item(s).",
@@ -307,6 +309,14 @@
   const BACKEND_EN = {
     "Cancelando…": "Cancelling…",
     "Desinstalación completada.": "Uninstall completed.",
+    "Quitando la entrada del registro…": "Removing the registry entry…",
+    "Los archivos de la aplicación ya no estaban. Se quitó su registro para que no aparezca en la lista.":
+      "The application's files were already gone. Its registry entry was removed so it no longer appears in the list.",
+    "No se pudo quitar la entrada del registro.": "Could not remove the registry entry.",
+    "No se pudo abrir la clave de desinstalación del registro.":
+      "Could not open the registry uninstall key.",
+    "No se pudo leer la clave del registro de la aplicación.":
+      "Could not read the application's registry key.",
     "Desinstalación completada. Reinicia el equipo para terminar.":
       "Uninstall completed. Restart the computer to finish.",
     "Desinstalación completada. El equipo se reiniciará.": "Uninstall completed. The computer will restart.",
