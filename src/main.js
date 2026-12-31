@@ -69,6 +69,7 @@ const state = {
   queueRunning: false,
   queueCancelRequested: false,
   queueRestore: true,
+  queueKeep: true,
   queueMarkSig: "",
   queueMessage: null,
   history: null,
@@ -1224,6 +1225,76 @@ function saveQueueRestore() {
   }
 }
 
+function loadQueueKeep() {
+  try {
+    const v = localStorage.getItem(QUEUE_KEEP_KEY);
+    if (v !== null) return v === "1";
+  } catch (e) {
+    /* sin preferencias guardadas */
+  }
+  return true;
+}
+
+function saveQueueKeep() {
+  try {
+    localStorage.setItem(QUEUE_KEEP_KEY, state.queueKeep ? "1" : "0");
+  } catch (e) {
+    /* sin almacenamiento */
+  }
+}
+
+/** Guarda en el equipo las apps pendientes de la cola. */
+function saveQueue() {
+  try {
+    if (!state.queueKeep) {
+      localStorage.removeItem(QUEUE_SAVED_KEY);
+      return;
+    }
+    const items = state.queue
+      .filter((q) => q.status === "pending" || q.status === "running")
+      .map((q) => ({
+        appId: q.appId,
+        name: q.name,
+        publisher: q.publisher || "",
+        plan: q.plan || {},
+        silent: !!q.silent,
+        restorePoint: !!q.restorePoint,
+      }));
+    if (items.length) localStorage.setItem(QUEUE_SAVED_KEY, JSON.stringify(items));
+    else localStorage.removeItem(QUEUE_SAVED_KEY);
+  } catch (e) {
+    /* sin almacenamiento */
+  }
+}
+
+/** Recupera la cola guardada al abrir la app. */
+function loadQueue() {
+  if (!state.queueKeep) return [];
+  try {
+    const raw = localStorage.getItem(QUEUE_SAVED_KEY);
+    if (!raw) return [];
+    const list = JSON.parse(raw);
+    if (!Array.isArray(list)) return [];
+    return list
+      .filter((it) => it && it.appId && it.name)
+      .map((it) => ({
+        appId: it.appId,
+        name: it.name,
+        publisher: it.publisher || "",
+        plan: it.plan || {},
+        silent: !!it.silent,
+        restorePoint: it.restorePoint != null ? !!it.restorePoint : state.queueRestore,
+        status: "pending",
+        message: "",
+        elapsed_ms: 0,
+        leftovers: [],
+        job: null,
+      }));
+  } catch (e) {
+    return [];
+  }
+}
+
 function syncQueueMarks() {
   const ids = new Set(
     state.queue.filter((q) => q.status === "pending" || q.status === "running").map((q) => q.appId)
@@ -1250,6 +1321,7 @@ function updateQueueBadge() {
   queueBadge.hidden = pending === 0;
   queueBadge.textContent = String(pending);
   syncQueueMarks();
+  saveQueue();
 }
 
 async function addToQueue(app) {
@@ -1704,6 +1776,8 @@ function renderDiskModal() {
 /* ---------------- apariencia ---------------- */
 
 const QUEUE_RESTORE_KEY = "unrustaller.queue.restore.v1";
+const QUEUE_KEEP_KEY = "unrustaller.queue.keep.v1";
+const QUEUE_SAVED_KEY = "unrustaller.queue.saved.v1";
 const APPEARANCE_KEY = "unrustaller.appearance.v1";
 const DEFAULT_APPEARANCE = { theme: "system", material: "acrylic", intensity: 60, panel: 34, accent: "#5cc8ff", bg: "auto" };
 const ACCENT_SWATCHES = ["#5cc8ff", "#8b93ff", "#3ddc97", "#fbbf6b", "#ff6b6b", "#e879f9", "#22d3ee", "#a3e635"];
@@ -1903,7 +1977,9 @@ function renderSettingsModal() {
     `<div class="settings-preview">${esc(t("Vista previa: así se ven las tarjetas y los textos con este estilo."))}</div>` +
     `<div class="settings-group"><div class="settings-label">${esc(t("Cola de desinstalación"))}</div>` +
     `<label class="modal-check" style="margin-top:0"><input type="checkbox" id="set-queue-restore"${state.queueRestore ? " checked" : ""}>` +
-    `<span>${esc(t("Marcar por defecto «Crear un punto de restauración antes de cada app»"))}<small>${esc(t("Se aplica al agregar aplicaciones a la cola."))}</small></span></label></div>` +
+    `<span>${esc(t("Marcar por defecto «Crear un punto de restauración antes de cada app»"))}<small>${esc(t("Se aplica al agregar aplicaciones a la cola."))}</small></span></label>` +
+    `<label class="modal-check"><input type="checkbox" id="set-queue-keep"${state.queueKeep ? " checked" : ""}>` +
+    `<span>${esc(t("Mantener la cola al cerrar la app"))}<small>${esc(t("Las aplicaciones pendientes se recuperan al abrirla de nuevo."))}</small></span></label></div>` +
     `<div class="settings-group"><div class="settings-label">${esc(t("Actualizaciones"))} <span>v${esc(state.version || "")}</span></div>` +
     `<p class="panel-item-msg" style="margin:0 0 8px">${esc(t("Busca si hay una versión nueva publicada en GitHub."))}</p>` +
     `<button class="btn" type="button" data-action="check-update">${esc(t("Buscar actualización"))}</button></div>` +
@@ -2128,6 +2204,14 @@ async function runScan() {
     iconPending.clear();
     iconQueue.clear();
     showApps(res.entries);
+    // Quita de la cola recuperada las apps que ya no estan instaladas.
+    const installed = new Set(res.entries.map((a) => a.id));
+    const before = state.queue.length;
+    state.queue = state.queue.filter((q) => q.status !== "pending" || installed.has(q.appId));
+    if (state.queue.length !== before) {
+      updateQueueBadge();
+      if (isModalKind("queue")) renderQueueModal();
+    }
     chip(chipScan, t("Registro: {v}", { v: fmtMs(res.scan_ms) }), res.scan_ms < 120);
   } catch (e) {
     chip(chipScan, t("Registro: error"));
@@ -2474,6 +2558,11 @@ modalRootEl.addEventListener("change", (e) => {
       if (q.status === "pending") q.restorePoint = e.target.checked;
     }
   }
+  if (e.target.id === "set-queue-keep") {
+    state.queueKeep = e.target.checked;
+    saveQueueKeep();
+    saveQueue();
+  }
   if (e.target.id === "queue-restore") {
     state.queueRestore = e.target.checked;
     saveQueueRestore();
@@ -2558,4 +2647,7 @@ chip(chipSize, t("Tamaño: —"));
 updateSortUi();
 initAppearance();
 state.queueRestore = loadQueueRestore();
+state.queueKeep = loadQueueKeep();
+state.queue = loadQueue();
+updateQueueBadge();
 boot();

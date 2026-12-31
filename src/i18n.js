@@ -215,6 +215,9 @@
     "Marcar por defecto «Crear un punto de restauración antes de cada app»":
       "Check \"Create a restore point before each app\" by default",
     "Se aplica al agregar aplicaciones a la cola.": "Applies when you add applications to the queue.",
+    "Mantener la cola al cerrar la app": "Keep the queue when the app closes",
+    "Las aplicaciones pendientes se recuperan al abrirla de nuevo.":
+      "Pending applications are restored when you open it again.",
     "Restos: {n}": "Leftovers: {n}",
     "En curso…": "Running…",
     "La cola está vacía. Marca aplicaciones con la casilla y pulsa «Enviar a cola», o usa el botón «Cola» en el panel de detalles.":
