@@ -649,6 +649,31 @@ fn terminate_processes_in(dir: &Path) -> usize {
     closed
 }
 
+/// Cierra los procesos cuyo nombre coincida con el dado (en minusculas).
+/// Se usa para cerrar el lanzador de Epic antes de abrirlo otra vez, porque
+/// el proceso viejo puede tener la carpeta del juego como directorio actual
+/// y bloquear su cambio de nombre.
+fn terminate_process_named(name: &str) -> usize {
+    let name = name.to_lowercase();
+    let self_pid = std::process::id();
+    let mut closed = 0usize;
+    for (pid, pname) in process_list() {
+        if pid == self_pid || pid <= 4 || pname != name {
+            continue;
+        }
+        unsafe {
+            let h = OpenProcess(PROCESS_TERMINATE, 0, pid);
+            if !h.is_null() {
+                if TerminateProcess(h, 1) != 0 {
+                    closed += 1;
+                }
+                CloseHandle(h);
+            }
+        }
+    }
+    closed
+}
+
 fn working_dir(entry: &AppEntry) -> Option<OsString> {
     let loc = entry.install_location.as_deref()?.trim().trim_matches('"');
     if !loc.is_empty() && Path::new(loc).is_dir() {
@@ -829,6 +854,20 @@ fn wait_elevated(handle: HANDLE, watch_key: Option<&str>, cancel: &dyn Fn() -> b
 /// Lanza un desinstalador por protocolo (Epic Games) sin esperar su proceso:
 /// el lanzador queda abierto en segundo plano y el resultado se vigila luego.
 fn run_launcher(_entry: &AppEntry, spec: &CommandSpec, elevated: bool) -> RunResult {
+    // Cierra el lanzador si ya esta abierto: asi el nuevo proceso arranca sin
+    // la carpeta del juego como directorio actual y puede renombrarla.
+    let exe_name = Path::new(&spec.exe)
+        .file_name()
+        .map(|n| n.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    if terminate_process_named(&exe_name) > 0 {
+        for _ in 0..20 {
+            if process_list().iter().all(|(_, n)| *n != exe_name) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+    }
     let verb = wide(OsStr::new(if elevated { "runas" } else { "open" }));
     let file = wide(&spec.exe);
     let params_str = spec
