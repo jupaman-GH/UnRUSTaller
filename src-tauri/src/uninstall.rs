@@ -14,7 +14,7 @@ use winapi::um::errhandlingapi::GetLastError;
 use winapi::um::handleapi::CloseHandle;
 use winapi::um::libloaderapi::{FreeLibrary, GetProcAddress, LoadLibraryW};
 use winapi::um::processthreadsapi::{
-    GetCurrentProcess, GetExitCodeProcess, OpenProcessToken, TerminateProcess,
+    GetCurrentProcess, GetExitCodeProcess, OpenProcess, OpenProcessToken, TerminateProcess,
 };
 use winapi::um::securitybaseapi::GetTokenInformation;
 use winapi::um::shellapi::{
@@ -25,8 +25,11 @@ use winapi::um::synchapi::WaitForSingleObject;
 use winapi::um::tlhelp32::{
     CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
 };
-use winapi::um::winbase::LocalFree;
-use winapi::um::winnt::{TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY};
+use winapi::um::winbase::{LocalFree, QueryFullProcessImageNameW};
+use winapi::um::winnt::{
+    TokenElevation, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE, TOKEN_ELEVATION,
+    TOKEN_QUERY,
+};
 
 use crate::disk;
 use crate::history::{self, HistoryEntry};
@@ -504,13 +507,13 @@ pub fn remove_entry_key(id: &str) -> Result<(), String> {
     }
 }
 
-/// Lista los nombres de ejecutable de los procesos abiertos, en minusculas.
-fn process_names() -> Vec<String> {
-    let mut names = Vec::new();
+/// Lista (pid, nombre) de los procesos abiertos; el nombre va en minusculas.
+fn process_list() -> Vec<(u32, String)> {
+    let mut list = Vec::new();
     unsafe {
         let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
         if snap.is_null() || snap == (-1isize as HANDLE) {
-            return names;
+            return list;
         }
         let mut pe: PROCESSENTRY32W = std::mem::zeroed();
         pe.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as DWORD;
@@ -524,7 +527,7 @@ fn process_names() -> Vec<String> {
                 let name = OsString::from_wide(&pe.szExeFile[..len])
                     .to_string_lossy()
                     .to_lowercase();
-                names.push(name);
+                list.push((pe.th32ProcessID, name));
                 if Process32NextW(snap, &mut pe) == 0 {
                     break;
                 }
@@ -532,19 +535,118 @@ fn process_names() -> Vec<String> {
         }
         CloseHandle(snap);
     }
-    names
+    list
 }
 
-/// Indica si el desinstalador sigue abierto. Algunos desinstaladores (NSIS,
-/// instaladores web) se copian a una carpeta temporal y relanzan otra copia,
-/// asi que tambien se buscan esos nombres tipicos.
+#[cfg(test)]
+fn process_names() -> Vec<String> {
+    process_list().into_iter().map(|(_, n)| n).collect()
+}
+
+/// Nombres tipicos de un desinstalador en curso. Algunos (NSIS, instaladores
+/// web) se copian a una carpeta temporal y relanzan otra copia.
+fn matches_uninstaller_name(n: &str, exe_name: &str) -> bool {
+    n == exe_name
+        || (n.starts_with("au_") && n.ends_with(".exe"))
+        || n.starts_with("unins")
+        || n.starts_with("~nsu")
+}
+
+/// Indica si el desinstalador sigue abierto.
+#[cfg(test)]
 fn uninstaller_active(exe_name: &str) -> bool {
-    process_names().iter().any(|n| {
-        n == exe_name
-            || (n.starts_with("au_") && n.ends_with(".exe"))
-            || n.starts_with("unins")
-            || n.starts_with("~nsu")
+    process_names()
+        .iter()
+        .any(|n| matches_uninstaller_name(n, exe_name))
+}
+
+/// Indica si hay un desinstalador abierto que no estaba antes de empezar.
+/// Asi no se confunde con lanzadores que ya estaban corriendo, como el de Epic.
+fn uninstaller_active_new(exe_name: &str, preexisting: &[u32]) -> bool {
+    process_list()
+        .iter()
+        .any(|(pid, n)| !preexisting.contains(pid) && matches_uninstaller_name(n, exe_name))
+}
+
+/// Indica si la desinstalacion la hace un lanzador por protocolo (Epic Games).
+/// Ese lanzador queda abierto en segundo plano y muestra sus propios avisos.
+fn is_launcher_protocol(spec: &CommandSpec) -> bool {
+    let exe = spec.exe.to_string_lossy().to_lowercase();
+    if exe.contains("epicgameslauncher") {
+        return true;
+    }
+    spec.args.iter().any(|a| {
+        let s = a.to_string_lossy().to_lowercase();
+        s.contains("epicgames.launcher://") || s.contains("com.epicgames.launcher")
     })
+}
+
+/// Tamano total de una carpeta, sin seguir enlaces. None si no existe.
+fn dir_size(dir: &Path) -> Option<u64> {
+    let meta = std::fs::metadata(dir).ok()?;
+    if !meta.is_dir() {
+        return Some(meta.len());
+    }
+    let mut total = 0u64;
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(d) = stack.pop() {
+        let Ok(rd) = std::fs::read_dir(&d) else {
+            continue;
+        };
+        for e in rd.flatten() {
+            let Ok(ft) = e.file_type() else {
+                continue;
+            };
+            if ft.is_symlink() {
+                continue;
+            }
+            if ft.is_dir() {
+                stack.push(e.path());
+            } else if let Ok(m) = e.metadata() {
+                total = total.saturating_add(m.len());
+            }
+        }
+    }
+    Some(total)
+}
+
+/// Cierra los procesos que se ejecutan desde la carpeta de la aplicacion
+/// (el juego abierto, por ejemplo) para que sus archivos no esten en uso.
+/// Devuelve cuantos procesos se cerraron.
+fn terminate_processes_in(dir: &Path) -> usize {
+    let dir_norm = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+    let mut prefix = dir_norm.to_string_lossy().to_lowercase();
+    if !prefix.ends_with('\\') {
+        prefix.push('\\');
+    }
+    let self_pid = std::process::id();
+    let mut closed = 0usize;
+    for (pid, _) in process_list() {
+        if pid == self_pid || pid <= 4 {
+            continue;
+        }
+        unsafe {
+            let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_TERMINATE, 0, pid);
+            if h.is_null() {
+                continue;
+            }
+            let mut buf = [0u16; 1024];
+            let mut len = buf.len() as u32;
+            if QueryFullProcessImageNameW(h, 0, buf.as_mut_ptr(), &mut len) != 0 {
+                let path = OsString::from_wide(&buf[..len as usize])
+                    .to_string_lossy()
+                    .to_lowercase();
+                if path.starts_with(&prefix)
+                    && !path.contains("unrustaller")
+                    && TerminateProcess(h, 1) != 0
+                {
+                    closed += 1;
+                }
+            }
+            CloseHandle(h);
+        }
+    }
+    closed
 }
 
 fn working_dir(entry: &AppEntry) -> Option<OsString> {
@@ -725,12 +827,71 @@ fn wait_elevated(handle: HANDLE, watch_key: Option<&str>, cancel: &dyn Fn() -> b
     }
 }
 
+/// Lanza un desinstalador por protocolo (Epic Games) sin esperar su proceso:
+/// el lanzador queda abierto en segundo plano y el resultado se vigila luego.
+fn run_launcher(entry: &AppEntry, spec: &CommandSpec, elevated: bool) -> RunResult {
+    let verb = wide(OsStr::new(if elevated { "runas" } else { "open" }));
+    let file = wide(&spec.exe);
+    let params_str = spec
+        .args
+        .iter()
+        .map(|a| quote_arg(a))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let params = wide(OsStr::new(&params_str));
+    let dir = working_dir(entry).map(|d| wide(&d));
+    let mut info: SHELLEXECUTEINFOW = unsafe { std::mem::zeroed() };
+    info.cbSize = std::mem::size_of::<SHELLEXECUTEINFOW>() as DWORD;
+    info.fMask = SEE_MASK_NOCLOSEPROCESS;
+    info.lpVerb = verb.as_ptr();
+    info.lpFile = file.as_ptr();
+    info.lpParameters = if params_str.is_empty() {
+        std::ptr::null()
+    } else {
+        params.as_ptr()
+    };
+    info.lpDirectory = dir.as_ref().map(|d| d.as_ptr()).unwrap_or(std::ptr::null());
+    info.nShow = 1;
+    let ok = unsafe { ShellExecuteExW(&mut info) };
+    if ok == 0 {
+        let err = unsafe { GetLastError() };
+        if err == ERROR_CANCELLED {
+            return RunResult::Cancelled;
+        }
+        return RunResult::Failed(format!(
+            "Windows no pudo iniciar el desinstalador (error {}).",
+            err
+        ));
+    }
+    if !info.hProcess.is_null() {
+        unsafe {
+            CloseHandle(info.hProcess);
+        }
+    }
+    RunResult::Exit(0)
+}
+
 fn run_command(
     entry: &AppEntry,
     spec: &CommandSpec,
     elevated: bool,
     cancel: &dyn Fn() -> bool,
 ) -> Outcome {
+    if is_launcher_protocol(spec) {
+        return match run_launcher(entry, spec, elevated) {
+            RunResult::Exit(code) => outcome_from_exit(code),
+            RunResult::Cancelled => Outcome {
+                status: "cancelled",
+                exit_code: None,
+                message: "Cancelada: no se concedió el permiso de administrador.".into(),
+            },
+            RunResult::Failed(msg) => Outcome {
+                status: "failed",
+                exit_code: None,
+                message: msg,
+            },
+        };
+    }
     let raw = if elevated {
         match run_elevated(entry, spec, cancel) {
             RunResult::Exit(code) => outcome_from_exit(code),
@@ -965,6 +1126,28 @@ fn spawn_job(
             .file_name()
             .map(|n| n.to_string_lossy().to_lowercase());
         let is_msi_cmd = spec.exe.to_string_lossy().to_lowercase().contains("msiexec");
+        let launcher_like = is_launcher_protocol(&spec);
+        let preexisting: Vec<u32> = exe_name
+            .as_deref()
+            .map(|n| {
+                process_list()
+                    .into_iter()
+                    .filter(|(_, name)| matches_uninstaller_name(name, n))
+                    .map(|(pid, _)| pid)
+                    .collect()
+            })
+            .unwrap_or_default();
+
+        // Cierra procesos abiertos desde la carpeta de la app (p. ej. el juego)
+        // para que el desinstalador no falle por archivos en uso.
+        if !missing {
+            if let Some(dir) = working_dir(&entry) {
+                if terminate_processes_in(Path::new(&dir)) > 0 {
+                    set_job_message(&app, &job_id, "Se cerraron procesos de la aplicación antes de desinstalar.");
+                    std::thread::sleep(Duration::from_millis(700));
+                }
+            }
+        }
 
         let mut outcome = if missing {
             // Los archivos ya no existen: se quita la entrada del registro, como
@@ -1014,10 +1197,23 @@ fn spawn_job(
         // desinstalador siga abierto se espera; cuando la clave desaparece, exito.
         // Si no hay desinstalador abierto y la clave sigue, es incompleta.
         if outcome.status == "success" && entry_key_exists(&entry.id) {
-            set_job_message(&app, &job_id, "Esperando a que termine el desinstalador…");
+            let wait_msg = if launcher_like {
+                "Esperando a que el iniciador termine la desinstalación…"
+            } else {
+                "Esperando a que termine el desinstalador…"
+            };
+            set_job_message(&app, &job_id, wait_msg);
+            let install_dir = working_dir(&entry).map(std::path::PathBuf::from);
             let mut gone = false;
             let mut was_cancelled = false;
             let mut idle_ms: u64 = 0;
+            // Para lanzadores (Epic): siguen abiertos en segundo plano aunque
+            // fallen, asi que se vigila el tamano de la carpeta. Si no cambia
+            // durante 20 s, se da por incompleta en vez de esperar 15 min.
+            let mut launcher_ms: u64 = 0;
+            let mut size_check_ms: u64 = 0;
+            let mut size_stable_ms: u64 = 0;
+            let mut last_size = install_dir.as_deref().and_then(dir_size);
             loop {
                 if cancel() {
                     was_cancelled = true;
@@ -1030,11 +1226,31 @@ fn spawn_job(
                 if started_instant.elapsed() > MAX_WAIT {
                     break;
                 }
-                let active = !is_msi_cmd
-                    && exe_name
-                        .as_deref()
-                        .map(uninstaller_active)
-                        .unwrap_or(false);
+                let active = if launcher_like {
+                    launcher_ms += 250;
+                    if let Some(dir) = install_dir.as_deref() {
+                        size_check_ms += 250;
+                        if size_check_ms >= 1500 {
+                            size_check_ms = 0;
+                            let now_size = dir_size(dir);
+                            if now_size != last_size {
+                                last_size = now_size;
+                                size_stable_ms = 0;
+                            } else {
+                                size_stable_ms += 1500;
+                            }
+                        }
+                        launcher_ms < 25_000 && size_stable_ms < 20_000
+                    } else {
+                        launcher_ms < 25_000
+                    }
+                } else {
+                    !is_msi_cmd
+                        && exe_name
+                            .as_deref()
+                            .map(|n| uninstaller_active_new(n, &preexisting))
+                            .unwrap_or(false)
+                };
                 if active {
                     idle_ms = 0;
                 } else {
@@ -1056,7 +1272,7 @@ fn spawn_job(
                     status: "incomplete",
                     exit_code: outcome.exit_code,
                     message: format!(
-                        "El desinstalador terminó, pero {} sigue instalada. Si cancelaste su ventana, no se hizo ningún cambio.",
+                        "El desinstalador terminó, pero {} sigue instalada. Cierra la aplicación o su ventana de error y vuelve a intentarlo.",
                         entry.name
                     ),
                 };

@@ -340,6 +340,10 @@
     "Creando punto de restauración…": "Creating restore point…",
     "Punto de restauración creado.": "Restore point created.",
     "Esperando a que termine el desinstalador…": "Waiting for the uninstaller to finish…",
+    "Esperando a que el iniciador termine la desinstalación…":
+      "Waiting for the launcher to finish the uninstall…",
+    "Se cerraron procesos de la aplicación antes de desinstalar.":
+      "App processes were closed before uninstalling.",
     "Preparando…": "Preparing…",
     "La desinstalación tardó demasiado y se canceló.": "The uninstall took too long and was cancelled.",
     "No se pudo leer el resultado del desinstalador.": "Could not read the uninstaller result.",
@@ -397,6 +401,8 @@
     // Mensajes con partes variables.
     let m = s.match(/^El desinstalador terminó con código (\d+)\.$/);
     if (m) return `The uninstaller finished with code ${m[1]}.`;
+    m = s.match(/^El desinstalador terminó, pero (.+) sigue instalada\. Cierra la aplicación o su ventana de error y vuelve a intentarlo\.$/);
+    if (m) return `The uninstaller finished, but ${m[1]} is still installed. Close the app or its error window and try again.`;
     m = s.match(/^El desinstalador terminó, pero (.+) sigue instalada\. Si cancelaste su ventana, no se hizo ningún cambio\.$/);
     if (m) return `The uninstaller finished, but ${m[1]} is still installed. If you closed its window, no changes were made.`;
     for (const [es, en] of Object.entries(BACKEND_EN)) {
