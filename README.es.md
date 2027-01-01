@@ -72,7 +72,7 @@ cargo test --release --lib
 3. Crea la release y sube el instalador NSIS:
 
 ```bash
-gh release create v1.1.2 "src-tauri/target/release/bundle/nsis/UnRUSTaller_1.1.2_x64-setup.exe" --title "UnRUSTaller 1.1.2" --notes "Cambios de la versión"
+gh release create v1.1.3 "src-tauri/target/release/bundle/nsis/UnRUSTaller_1.1.3_x64-setup.exe" --title "UnRUSTaller 1.1.3" --notes "Cambios de la versión"
 ```
 
 La app detecta la release nueva y ofrece actualizar.

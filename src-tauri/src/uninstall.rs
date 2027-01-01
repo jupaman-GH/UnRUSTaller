@@ -665,9 +665,9 @@ fn run_direct(entry: &AppEntry, spec: &CommandSpec, cancel: &dyn Fn() -> bool) -
     let mut cmd = Command::new(&spec.exe);
     cmd.args(&spec.args);
     cmd.creation_flags(CREATE_NO_WINDOW);
-    if let Some(dir) = working_dir(entry) {
-        cmd.current_dir(dir);
-    }
+    // No se usa la carpeta de la app como directorio actual: si el
+    // desinstalador intenta renombrar o borrar esa carpeta, Windows lo
+    // bloquea (error 32) porque es el directorio actual de un proceso.
     let mut child = match cmd.spawn() {
         Ok(c) => c,
         Err(e) => {
@@ -721,11 +721,10 @@ fn run_elevated(entry: &AppEntry, spec: &CommandSpec, cancel: &dyn Fn() -> bool)
     if cancel() {
         return RunResult::Cancelled;
     }
-    let dir = working_dir(entry);
     run_elevated_raw(
         &spec.exe,
         &spec.args,
-        dir.as_deref(),
+        None,
         Some(&entry.id),
         cancel,
     )
@@ -829,7 +828,7 @@ fn wait_elevated(handle: HANDLE, watch_key: Option<&str>, cancel: &dyn Fn() -> b
 
 /// Lanza un desinstalador por protocolo (Epic Games) sin esperar su proceso:
 /// el lanzador queda abierto en segundo plano y el resultado se vigila luego.
-fn run_launcher(entry: &AppEntry, spec: &CommandSpec, elevated: bool) -> RunResult {
+fn run_launcher(_entry: &AppEntry, spec: &CommandSpec, elevated: bool) -> RunResult {
     let verb = wide(OsStr::new(if elevated { "runas" } else { "open" }));
     let file = wide(&spec.exe);
     let params_str = spec
@@ -839,7 +838,6 @@ fn run_launcher(entry: &AppEntry, spec: &CommandSpec, elevated: bool) -> RunResu
         .collect::<Vec<_>>()
         .join(" ");
     let params = wide(OsStr::new(&params_str));
-    let dir = working_dir(entry).map(|d| wide(&d));
     let mut info: SHELLEXECUTEINFOW = unsafe { std::mem::zeroed() };
     info.cbSize = std::mem::size_of::<SHELLEXECUTEINFOW>() as DWORD;
     info.fMask = SEE_MASK_NOCLOSEPROCESS;
@@ -850,7 +848,9 @@ fn run_launcher(entry: &AppEntry, spec: &CommandSpec, elevated: bool) -> RunResu
     } else {
         params.as_ptr()
     };
-    info.lpDirectory = dir.as_ref().map(|d| d.as_ptr()).unwrap_or(std::ptr::null());
+    // Sin carpeta de trabajo: el lanzador no puede quedar dentro de la
+    // carpeta del juego, porque Epic necesita renombrarla para desinstalar.
+    info.lpDirectory = std::ptr::null();
     info.nShow = 1;
     let ok = unsafe { ShellExecuteExW(&mut info) };
     if ok == 0 {
